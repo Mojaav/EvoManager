@@ -5,6 +5,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Media;
 using EvoManager.Models;
 using EvoManager.Services;
 using Microsoft.Win32;
@@ -13,6 +14,7 @@ using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 using DragEventArgs = System.Windows.DragEventArgs;
 using DataFormats = System.Windows.DataFormats;
 using DragDropEffects = System.Windows.DragDropEffects;
+using Brush = System.Windows.Media.Brush;
 
 namespace EvoManager;
 
@@ -21,6 +23,7 @@ public partial class MainWindow : Window
     private readonly ContentLibrary _library = new();
     private readonly TargetPathStore _targetPathStore = new();
     private readonly EvoForgeBridge _evoForge = new();
+    private readonly Ac1Converter _converter = new();
     private readonly ObservableCollection<ContentItem> _items = [];
     private readonly ObservableCollection<CarCatalogEntry> _cars = [];
     private readonly ObservableCollection<TrackCatalogEntry> _tracks = [];
@@ -31,6 +34,11 @@ public partial class MainWindow : Window
     private string _catalogSource = "Catalogue embarqué";
     private CarCatalogEntry? _selectedCar;
     private TrackCatalogEntry? _selectedTrack;
+    private Ac1CarInfo? _converterCar;
+    private string _converterAnalyzedSource = "";
+    private string? _converterPackagePath;
+    private CancellationTokenSource? _converterCancellation;
+    private bool _converterBusy;
     private ContentItem? SelectedItem => ContentGrid.SelectedItem as ContentItem;
 
     public MainWindow()
@@ -122,6 +130,7 @@ public partial class MainWindow : Window
     private void LibraryNavButton_Click(object sender, RoutedEventArgs e) => ShowPage("library");
     private void CarsNavButton_Click(object sender, RoutedEventArgs e) => ShowPage("cars");
     private void TracksNavButton_Click(object sender, RoutedEventArgs e) => ShowPage("tracks");
+    private void ConverterNavButton_Click(object sender, RoutedEventArgs e) => ShowPage("converter");
 
     private void ShowPage(string page)
     {
@@ -129,14 +138,36 @@ public partial class MainWindow : Window
         LibraryContent.Visibility = page == "library" ? Visibility.Visible : Visibility.Collapsed;
         CarsContent.Visibility = page == "cars" ? Visibility.Visible : Visibility.Collapsed;
         TracksContent.Visibility = page == "tracks" ? Visibility.Visible : Visibility.Collapsed;
+        ConverterContent.Visibility = page == "converter" ? Visibility.Visible : Visibility.Collapsed;
         LibraryActionsPanel.Visibility = page == "library" ? Visibility.Visible : Visibility.Collapsed;
-        CatalogLaunchPanel.Visibility = page == "library" ? Visibility.Collapsed : Visibility.Visible;
+        CatalogLaunchPanel.Visibility = page is "cars" or "tracks" ? Visibility.Visible : Visibility.Collapsed;
+        SearchTextBox.IsEnabled = page != "converter";
+        CategoryFilter.Visibility = page == "converter" ? Visibility.Collapsed : Visibility.Visible;
         SearchTextBox.ToolTip = page switch
         {
             "cars" => "Rechercher une voiture ou une marque",
             "tracks" => "Rechercher un circuit ou un pays",
+            "converter" => "Le convertisseur utilise son propre champ de source",
             _ => "Rechercher un contenu"
         };
+        PageTitleText.Text = page switch
+        {
+            "cars" => "VOITURES",
+            "tracks" => "CIRCUITS",
+            "converter" => "CONVERTISSEUR",
+            _ => "VOTRE GARAGE"
+        };
+        PageSubtitleText.Text = page switch
+        {
+            "cars" => "Catalogue EVO, voitures d’usine et mods installés. Sélectionne ton châssis.",
+            "tracks" => "Tous les circuits disponibles, prêts pour une session directe.",
+            "converter" => "Transforme un mod Assetto Corsa 1 en package EVO, entièrement sur ce PC.",
+            _ => "Contenus, voitures et circuits Assetto Corsa EVO — sans quitter le bureau."
+        };
+        SetNavActive(LibraryNavButton, page == "library");
+        SetNavActive(CarsNavButton, page == "cars");
+        SetNavActive(TracksNavButton, page == "tracks");
+        SetNavActive(ConverterNavButton, page == "converter");
         CategoryFilter.Items.Clear();
         CategoryFilter.Items.Add(new ComboBoxItem { Content = "Toutes catégories" });
         if (page == "library")
@@ -157,16 +188,21 @@ public partial class MainWindow : Window
         }
         CategoryFilter.SelectedIndex = 0;
         SearchTextBox.Clear();
-        LibraryNavButton.Background = (System.Windows.Media.Brush)FindResource(page == "library" ? "AccentBrush" : "PanelLightBrush");
-        CarsNavButton.Background = (System.Windows.Media.Brush)FindResource(page == "cars" ? "AccentBrush" : "PanelLightBrush");
-        TracksNavButton.Background = (System.Windows.Media.Brush)FindResource(page == "tracks" ? "AccentBrush" : "PanelLightBrush");
-        if (page == "cars") CountText.Text = $"{_cars.Count} voitures · {_catalogSource}";
-        else if (page == "tracks") CountText.Text = $"{_tracks.Count} circuits · {_catalogSource}";
+        if (page == "cars") CountText.Text = $"{_cars.Count} VOITURES · {_catalogSource}";
+        else if (page == "tracks") CountText.Text = $"{_tracks.Count} CIRCUITS · {_catalogSource}";
+        else if (page == "converter") CountText.Text = "AC1 → EVO";
         else UpdateCounters();
         _itemsView.Refresh();
         _carsView.Refresh();
         _tracksView.Refresh();
         UpdateCatalogSelection();
+    }
+
+    private void SetNavActive(System.Windows.Controls.Button button, bool active)
+    {
+        button.Background = (Brush)FindResource(active ? "NavActiveBrush" : "TransparentBrush");
+        button.BorderBrush = (Brush)FindResource(active ? "AccentBrush" : "TransparentBrush");
+        button.Foreground = (Brush)FindResource(active ? "TextBrush" : "MutedBrush");
     }
 
     private void CarsListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -321,8 +357,9 @@ public partial class MainWindow : Window
             RefreshModCarCatalog();
             _carsView.Refresh();
             _tracksView.Refresh();
-            if (_currentPage == "cars") CountText.Text = $"{_cars.Count} voitures · {_catalogSource}";
-            else if (_currentPage == "tracks") CountText.Text = $"{_tracks.Count} circuits · {_catalogSource}";
+            if (_currentPage == "cars") CountText.Text = $"{_cars.Count} VOITURES · {_catalogSource}";
+            else if (_currentPage == "tracks") CountText.Text = $"{_tracks.Count} CIRCUITS · {_catalogSource}";
+            UpdateCounters();
             UpdateCatalogSelection();
         }
         catch (Exception)
@@ -626,8 +663,12 @@ public partial class MainWindow : Window
 
     private void UpdateCounters()
     {
-        if (_currentPage == "library") CountText.Text = $"{_items.Count} élément{(_items.Count == 1 ? "" : "s")}";
         var installed = _items.Count(item => item.IsInstalled);
+        if (_currentPage == "library") CountText.Text = $"{_items.Count} ÉLÉMENT{(_items.Count == 1 ? "" : "S")}";
+        StatContentText.Text = _items.Count.ToString();
+        StatInstalledText.Text = installed.ToString();
+        StatCarsText.Text = _cars.Count.ToString();
+        StatTracksText.Text = _tracks.Count.ToString();
         StorageText.Text = $"{_items.Count} contenu(s) · {installed} installé(s)";
     }
 
@@ -641,5 +682,196 @@ public partial class MainWindow : Window
     private void ShowError(string title, Exception exception)
     {
         MessageBox.Show(this, $"{exception.Message}", title, MessageBoxButton.OK, MessageBoxImage.Error);
+    }
+
+    // ============================================================ converter
+
+    private void ConverterBrowseFileButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Choisir une archive de voiture Assetto Corsa",
+            Filter = "Mods Assetto Corsa (*.zip;*.rar;*.7z)|*.zip;*.rar;*.7z|Tous les fichiers (*.*)|*.*"
+        };
+        if (dialog.ShowDialog(this) == true) ConverterSourceTextBox.Text = dialog.FileName;
+    }
+
+    private void ConverterBrowseFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "Choisir le dossier d’une voiture Assetto Corsa (celui qui contient ui et data)",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = false
+        };
+        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK) ConverterSourceTextBox.Text = dialog.SelectedPath;
+    }
+
+    private async void ConverterAnalyzeButton_Click(object sender, RoutedEventArgs e) => await AnalyzeConverterSourceAsync();
+
+    private async Task AnalyzeConverterSourceAsync()
+    {
+        var source = ConverterSourceTextBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(source)) return;
+
+        var analyzeButton = ConverterAnalyzeButton;
+        analyzeButton.IsEnabled = false;
+        ConverterStatusText.Text = "ANALYSE";
+        ConverterProgressBar.Visibility = Visibility.Visible;
+        ConverterProgressBar.IsIndeterminate = true;
+        ConverterResultPanel.Visibility = Visibility.Collapsed;
+        try
+        {
+            var info = await Task.Run(() => _converter.Analyze(source));
+            _converterCar = info;
+            _converterAnalyzedSource = source;
+            ConverterIdTextBox.Text = info.SuggestedId;
+            ConverterNameText.Text = info.Name;
+            ConverterMetaText.Text = string.Join(" · ", new[]
+            {
+                info.Brand,
+                string.IsNullOrWhiteSpace(info.CarClass) ? null : info.CarClass,
+                string.IsNullOrWhiteSpace(info.Year) ? null : info.Year,
+                $"{info.Skins} skin(s)"
+            }.Where(value => !string.IsNullOrWhiteSpace(value)));
+            ConverterSpecsText.Text = string.Join("   |   ", new[]
+            {
+                string.IsNullOrWhiteSpace(info.Power) ? null : $"Puissance {info.Power}",
+                string.IsNullOrWhiteSpace(info.Weight) ? null : $"Poids {info.Weight}",
+                string.IsNullOrWhiteSpace(info.Torque) ? null : $"Couple {info.Torque}",
+                info.HasSound ? "Son AC1 inclus" : "Pas de son AC1",
+                string.IsNullOrWhiteSpace(info.Author) ? null : $"Auteur : {info.Author}"
+            }.Where(value => !string.IsNullOrWhiteSpace(value)));
+            ConverterProtectedBadge.Visibility = info.ModelIsProtected ? Visibility.Visible : Visibility.Collapsed;
+            ConverterStartButton.IsEnabled = !info.ModelIsProtected;
+            ConverterStatusText.Text = info.ModelIsProtected ? "MODÈLE CHIFFRÉ" : "PRÊT À CONVERTIR";
+            if (info.ModelIsProtected)
+                AppendConverterLog("! Ce modèle .kn5 est chiffré (protection CSP). La conversion est impossible sans une version non protégée.");
+        }
+        catch (Exception ex)
+        {
+            _converterCar = null;
+            _converterAnalyzedSource = "";
+            ConverterStartButton.IsEnabled = false;
+            ConverterNameText.Text = "Analyse impossible";
+            ConverterMetaText.Text = ex.Message;
+            ConverterSpecsText.Text = "";
+            ConverterProtectedBadge.Visibility = Visibility.Collapsed;
+            ConverterStatusText.Text = "ERREUR";
+            AppendConverterLog("! " + ex.Message);
+        }
+        finally
+        {
+            analyzeButton.IsEnabled = true;
+            ConverterProgressBar.IsIndeterminate = false;
+            ConverterProgressBar.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async void ConverterStartButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_converterBusy) return;
+        var source = ConverterSourceTextBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(source)) return;
+        if (!string.Equals(source, _converterAnalyzedSource, StringComparison.OrdinalIgnoreCase) || _converterCar is null)
+        {
+            await AnalyzeConverterSourceAsync();
+            if (_converterCar is null) return;
+            source = _converterAnalyzedSource;
+        }
+
+        var modId = ConverterIdTextBox.Text.Trim();
+        _converterBusy = true;
+        _converterCancellation = new CancellationTokenSource();
+        ConverterStartButton.IsEnabled = false;
+        ConverterAnalyzeButton.IsEnabled = false;
+        ConverterCancelButton.IsEnabled = true;
+        ConverterProgressBar.Visibility = Visibility.Visible;
+        ConverterProgressBar.IsIndeterminate = true;
+        ConverterResultPanel.Visibility = Visibility.Collapsed;
+        ConverterStatusText.Text = "CONVERSION";
+        ConverterLogTextBox.Clear();
+        AppendConverterLog("EvoManager · ACE conversion locale");
+        AppendConverterLog($"Source : {source}");
+
+        var progress = new Progress<string>(AppendConverterLog);
+        try
+        {
+            var result = await _converter.ConvertAsync(source, modId, ConverterInstallCheckBox.IsChecked == true,
+                DestinationTextBox.Text, progress, _converterCancellation.Token);
+
+            _converterPackagePath = result.PackagePath;
+            if (result.Success)
+            {
+                ConverterStatusText.Text = "TERMINÉ";
+                ConverterResultPanel.Background = (Brush)FindResource("SuccessPanelBrush");
+                ConverterResultPanel.BorderBrush = (Brush)FindResource("SuccessBorderBrush");
+                ConverterResultText.Foreground = (Brush)FindResource("SuccessBrush");
+                ConverterResultText.Text = result.Message;
+                ConverterOpenFolderButton.Visibility = Visibility.Visible;
+                if (!string.IsNullOrWhiteSpace(result.PackagePath))
+                    RefreshModCarCatalog();
+            }
+            else
+            {
+                ConverterStatusText.Text = "ÉCHEC";
+                ConverterResultPanel.Background = (Brush)FindResource("DangerPanelBrush");
+                ConverterResultPanel.BorderBrush = (Brush)FindResource("DangerBorderBrush");
+                ConverterResultText.Foreground = (Brush)FindResource("AccentBrush");
+                ConverterResultText.Text = result.Message;
+                ConverterOpenFolderButton.Visibility = !string.IsNullOrWhiteSpace(result.PackagePath) ? Visibility.Visible : Visibility.Collapsed;
+            }
+            ConverterResultPanel.Visibility = Visibility.Visible;
+            UpdateCounters();
+        }
+        catch (Exception ex)
+        {
+            ConverterStatusText.Text = "ERREUR";
+            ConverterResultText.Foreground = (Brush)FindResource("AccentBrush");
+            ConverterResultText.Text = ex.Message;
+            ConverterResultPanel.Visibility = Visibility.Visible;
+            ConverterOpenFolderButton.Visibility = Visibility.Collapsed;
+            AppendConverterLog("! " + ex.Message);
+        }
+        finally
+        {
+            _converterBusy = false;
+            _converterCancellation?.Dispose();
+            _converterCancellation = null;
+            ConverterStartButton.IsEnabled = _converterCar is { ModelIsProtected: false };
+            ConverterAnalyzeButton.IsEnabled = true;
+            ConverterCancelButton.IsEnabled = false;
+            ConverterProgressBar.IsIndeterminate = false;
+            ConverterProgressBar.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ConverterCancelButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_converterCancellation is null) return;
+        ConverterStatusText.Text = "ANNULATION";
+        _converterCancellation.Cancel();
+    }
+
+    private void ConverterOpenFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_converterPackagePath)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{_converterPackagePath}\"",
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex) { ShowError("Ouverture du dossier", ex); }
+    }
+
+    private void AppendConverterLog(string line)
+    {
+        if (string.IsNullOrEmpty(line)) return;
+        ConverterLogTextBox.AppendText(line + Environment.NewLine);
+        ConverterLogTextBox.ScrollToEnd();
     }
 }
