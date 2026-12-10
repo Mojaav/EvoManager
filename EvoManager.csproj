@@ -9,6 +9,7 @@
     <EnableSourceLink>false</EnableSourceLink>
     <RootNamespace>EvoManager</RootNamespace>
     <AssemblyName>EvoManager</AssemblyName>
+    <Version>0.4.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="Assets\game-catalog.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
