@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
@@ -9,6 +10,41 @@ public static class GamePathDetector
     private const string SteamAppId = "3058630";
     private static readonly Regex LibraryPathPattern = new(@"""path""\s+""((?:\\.|[^""])*)""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex InstallDirectoryPattern = new(@"""installdir""\s+""((?:\\.|[^""])*)""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Guid SavedGamesFolderId = new("4C5C32FF-BB9D-43B0-B5B4-2D72E54EAAA4");
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHGetKnownFolderPath(ref Guid folderId, uint flags, IntPtr token, out IntPtr path);
+
+    [DllImport("ole32.dll")]
+    private static extern void CoTaskMemFree(IntPtr memory);
+
+    public static string GetModsDirectory()
+    {
+        var savedGames = GetSavedGamesDirectory();
+        return Path.Combine(savedGames, "ACE", "mods");
+    }
+
+    private static string GetSavedGamesDirectory()
+    {
+        IntPtr path = IntPtr.Zero;
+        try
+        {
+            var folderId = SavedGamesFolderId;
+            if (SHGetKnownFolderPath(ref folderId, 0, IntPtr.Zero, out path) == 0 && path != IntPtr.Zero)
+            {
+                var value = Marshal.PtrToStringUni(path);
+                if (!string.IsNullOrWhiteSpace(value)) return value;
+            }
+        }
+        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException) { }
+        finally
+        {
+            if (path != IntPtr.Zero) CoTaskMemFree(path);
+        }
+
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Saved Games");
+    }
 
     public static string? Detect()
     {

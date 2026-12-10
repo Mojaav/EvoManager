@@ -8,6 +8,7 @@ public sealed class ContentItem
     public string Version { get; set; } = "1.0";
     public string Author { get; set; } = "Inconnu";
     public string ArchivePath { get; set; } = "";
+    public string ArchiveFileName { get; set; } = "";
     public DateTime ImportedAt { get; set; } = DateTime.Now;
     public string? InstalledRoot { get; set; }
     public List<InstalledFile> InstalledFiles { get; set; } = [];

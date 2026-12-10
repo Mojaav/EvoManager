@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,6 +10,9 @@ using EvoManager.Services;
 using Microsoft.Win32;
 using MessageBox = System.Windows.MessageBox;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
+using DragEventArgs = System.Windows.DragEventArgs;
+using DataFormats = System.Windows.DataFormats;
+using DragDropEffects = System.Windows.DragDropEffects;
 
 namespace EvoManager;
 
@@ -17,7 +21,14 @@ public partial class MainWindow : Window
     private readonly ContentLibrary _library = new();
     private readonly TargetPathStore _targetPathStore = new();
     private readonly ObservableCollection<ContentItem> _items = [];
+    private readonly ObservableCollection<CarCatalogEntry> _cars = [];
+    private readonly ObservableCollection<TrackCatalogEntry> _tracks = [];
     private readonly ICollectionView _itemsView;
+    private ICollectionView _carsView = null!;
+    private ICollectionView _tracksView = null!;
+    private string _currentPage = "library";
+    private CarCatalogEntry? _selectedCar;
+    private TrackCatalogEntry? _selectedTrack;
     private ContentItem? SelectedItem => ContentGrid.SelectedItem as ContentItem;
 
     public MainWindow()
@@ -26,9 +37,20 @@ public partial class MainWindow : Window
         _itemsView = CollectionViewSource.GetDefaultView(_items);
         _itemsView.Filter = FilterItem;
         ContentGrid.ItemsSource = _itemsView;
+        _carsView = CollectionViewSource.GetDefaultView(_cars);
+        _carsView.Filter = FilterCar;
+        CarsListBox.ItemsSource = _carsView;
+        _tracksView = CollectionViewSource.GetDefaultView(_tracks);
+        _tracksView.Filter = FilterTrack;
+        TracksListBox.ItemsSource = _tracksView;
         try
         {
             foreach (var item in _library.Load()) _items.Add(item);
+            var gameCatalog = new GameContentCatalog().Load();
+            foreach (var car in gameCatalog.Cars) _cars.Add(car);
+            foreach (var track in gameCatalog.Tracks) _tracks.Add(track);
+            RefreshModCarCatalog();
+            ShowPage("library");
             UpdateCounters();
         }
         catch (Exception ex)
@@ -44,6 +66,130 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(query) && !string.Join(" ", item.Name, item.Category, item.Version, item.Author).Contains(query, StringComparison.CurrentCultureIgnoreCase)) return false;
         var category = (CategoryFilter?.SelectedItem as ComboBoxItem)?.Content?.ToString();
         return string.IsNullOrWhiteSpace(category) || category == "Toutes catégories" || item.Category == category;
+    }
+
+    private bool FilterCar(object value)
+    {
+        if (value is not CarCatalogEntry car) return false;
+        var query = SearchTextBox?.Text?.Trim();
+        if (!string.IsNullOrEmpty(query) && !string.Join(" ", car.Name, car.Brand, car.Year, car.Category).Contains(query, StringComparison.CurrentCultureIgnoreCase)) return false;
+        var category = (CategoryFilter?.SelectedItem as ComboBoxItem)?.Content?.ToString();
+        return string.IsNullOrWhiteSpace(category) || category == "Toutes catégories" || car.Category == category;
+    }
+
+    private bool FilterTrack(object value)
+    {
+        if (value is not TrackCatalogEntry track) return false;
+        var query = SearchTextBox?.Text?.Trim();
+        return string.IsNullOrEmpty(query) || string.Join(" ", track.Name, track.Country).Contains(query, StringComparison.CurrentCultureIgnoreCase);
+    }
+
+    private void RefreshModCarCatalog()
+    {
+        foreach (var oldMod in _cars.Where(car => car.Category == "Mod").ToList()) _cars.Remove(oldMod);
+        var modsDirectory = GamePathDetector.GetModsDirectory();
+        if (!Directory.Exists(modsDirectory)) return;
+        foreach (var file in Directory.EnumerateFiles(modsDirectory, "*.kspkg", SearchOption.TopDirectoryOnly).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+        {
+            var name = Path.GetFileNameWithoutExtension(file);
+            if (string.IsNullOrWhiteSpace(name) || _cars.Any(car => car.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
+            var id = "mod-" + string.Join("-", new string(name.ToLowerInvariant().Select(character => char.IsLetterOrDigit(character) ? character : '-').ToArray()).Split('-', StringSplitOptions.RemoveEmptyEntries));
+            _cars.Add(new CarCatalogEntry { Id = id, Name = name, Brand = "Mod", Category = "Mod" });
+        }
+        _carsView?.Refresh();
+    }
+
+    private void LibraryNavButton_Click(object sender, RoutedEventArgs e) => ShowPage("library");
+    private void CarsNavButton_Click(object sender, RoutedEventArgs e) => ShowPage("cars");
+    private void TracksNavButton_Click(object sender, RoutedEventArgs e) => ShowPage("tracks");
+
+    private void ShowPage(string page)
+    {
+        _currentPage = page;
+        LibraryContent.Visibility = page == "library" ? Visibility.Visible : Visibility.Collapsed;
+        CarsContent.Visibility = page == "cars" ? Visibility.Visible : Visibility.Collapsed;
+        TracksContent.Visibility = page == "tracks" ? Visibility.Visible : Visibility.Collapsed;
+        LibraryActionsPanel.Visibility = page == "library" ? Visibility.Visible : Visibility.Collapsed;
+        CatalogLaunchPanel.Visibility = page == "library" ? Visibility.Collapsed : Visibility.Visible;
+        SearchTextBox.ToolTip = page switch
+        {
+            "cars" => "Rechercher une voiture ou une marque",
+            "tracks" => "Rechercher un circuit ou un pays",
+            _ => "Rechercher un contenu"
+        };
+        CategoryFilter.Items.Clear();
+        CategoryFilter.Items.Add(new ComboBoxItem { Content = "Toutes catégories" });
+        if (page == "library")
+        {
+            foreach (var category in new[] { "Voiture", "Circuit", "Mod", "Autre" })
+                CategoryFilter.Items.Add(new ComboBoxItem { Content = category });
+            CategoryFilter.Visibility = Visibility.Visible;
+        }
+        else if (page == "cars")
+        {
+            foreach (var category in new[] { "Route", "Course", "Mod" })
+                CategoryFilter.Items.Add(new ComboBoxItem { Content = category });
+            CategoryFilter.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            CategoryFilter.Visibility = Visibility.Collapsed;
+        }
+        CategoryFilter.SelectedIndex = 0;
+        SearchTextBox.Clear();
+        LibraryNavButton.Background = (System.Windows.Media.Brush)FindResource(page == "library" ? "AccentBrush" : "PanelLightBrush");
+        CarsNavButton.Background = (System.Windows.Media.Brush)FindResource(page == "cars" ? "AccentBrush" : "PanelLightBrush");
+        TracksNavButton.Background = (System.Windows.Media.Brush)FindResource(page == "tracks" ? "AccentBrush" : "PanelLightBrush");
+        if (page == "cars") CountText.Text = $"{_cars.Count} voitures";
+        else if (page == "tracks") CountText.Text = $"{_tracks.Count} circuits";
+        else UpdateCounters();
+        _itemsView.Refresh();
+        _carsView.Refresh();
+        _tracksView.Refresh();
+        UpdateCatalogSelection();
+    }
+
+    private void CarsListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _selectedCar = CarsListBox.SelectedItem as CarCatalogEntry;
+        UpdateCatalogSelection();
+    }
+
+    private void TracksListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _selectedTrack = TracksListBox.SelectedItem as TrackCatalogEntry;
+        UpdateCatalogSelection();
+    }
+
+
+    private void UpdateCatalogSelection()
+    {
+        var car = _selectedCar?.Name;
+        var track = _selectedTrack?.Name;
+        SessionSelectionText.Text = (car, track) switch
+        {
+            (not null, not null) => $"{car}  ·  {track}",
+            (not null, null) => $"Voiture : {car}  ·  choisis un circuit",
+            (null, not null) => $"Circuit : {track}  ·  choisis une voiture",
+            _ => "Choisis une voiture et un circuit"
+        };
+        LaunchGameButton.IsEnabled = car is not null && track is not null;
+    }
+
+    private void LaunchGameButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedCar is null || _selectedTrack is null) return;
+        if (IsGameRunning())
+        {
+            MessageBox.Show(this, "Assetto Corsa EVO est déjà ouvert. Le jeu ne permet pas de changer la session depuis cette application pour le moment.", "EVO est déjà lancé", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = "steam://run/3058630", UseShellExecute = true });
+            MessageBox.Show(this, $"EVO démarre. Ta sélection est {_selectedCar.Name} sur {_selectedTrack.Name}, mais le jeu s’ouvrira sur son menu et tu devras encore confirmer la session dans EVO. Le lancement direct nécessite un module in-game compatible avec la version 0.10.", "Lancement du jeu", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex) { ShowError("Impossible de lancer Assetto Corsa EVO", ex); }
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -63,6 +209,89 @@ public partial class MainWindow : Window
         }
 
         await DetectTargetPathAsync(showNotFoundMessage: false);
+    }
+
+    private void Window_PreviewDragEnter(object sender, DragEventArgs e)
+    {
+        var files = GetDroppedFiles(e);
+        DropOverlay.Visibility = files.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        e.Handled = true;
+    }
+
+    private void Window_PreviewDragLeave(object sender, DragEventArgs e)
+    {
+        if (!IsMouseOver) DropOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void Window_PreviewDragOver(object sender, DragEventArgs e)
+    {
+        var files = GetDroppedFiles(e);
+        e.Effects = files.Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void Window_PreviewDrop(object sender, DragEventArgs e)
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+        var files = GetDroppedFiles(e);
+        e.Handled = true;
+        if (files.Length == 0) return;
+
+        var errors = new List<string>();
+        var installedCount = 0;
+        var waitingForGameClose = false;
+        var gameIsRunning = IsGameRunning();
+        foreach (var file in files)
+        {
+            var extension = Path.GetExtension(file);
+            if (!extension.Equals(".zip", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".kspkg", StringComparison.OrdinalIgnoreCase))
+            {
+                errors.Add($"{Path.GetFileName(file)} : format non pris en charge.");
+                continue;
+            }
+
+            ContentItem? item = null;
+            try
+            {
+                item = _library.Import(file, Path.GetFileNameWithoutExtension(file), extension.Equals(".kspkg", StringComparison.OrdinalIgnoreCase) ? "Voiture" : "Mod", "1.0", "Inconnu");
+                _items.Add(item);
+                if (gameIsRunning)
+                {
+                    waitingForGameClose = true;
+                    continue;
+                }
+
+                installedCount += _library.InstallModPackages(item, GamePathDetector.GetModsDirectory());
+                RefreshModCarCatalog();
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{Path.GetFileName(file)} : {ex.Message}");
+            }
+        }
+
+        SaveLibrary();
+        _itemsView.Refresh();
+        if (installedCount > 0 || waitingForGameClose || errors.Count > 0)
+        {
+            var message = installedCount > 0 ? $"{installedCount} package(s) installé(s) dans {GamePathDetector.GetModsDirectory()}." : "Aucun package n’a été installé automatiquement.";
+            if (waitingForGameClose) message += "\nLe jeu est ouvert : les archives ont été ajoutées à la bibliothèque, ferme EVO puis installe-les pour éviter de perturber la session.";
+            if (errors.Count > 0) message += "\n\n" + string.Join("\n", errors);
+            MessageBox.Show(this, message, "Import par glisser-déposer", MessageBoxButton.OK, errors.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        }
+    }
+
+    private static string[] GetDroppedFiles(DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return [];
+        return e.Data.GetData(DataFormats.FileDrop) as string[] ?? [];
+    }
+
+    private static bool IsGameRunning()
+    {
+        var processes = Process.GetProcessesByName("AssettoCorsaEVO");
+        try { return processes.Length > 0; }
+        finally { foreach (var process in processes) process.Dispose(); }
     }
 
     private async void DetectButton_Click(object sender, RoutedEventArgs e) => await DetectTargetPathAsync(showNotFoundMessage: true);
@@ -108,7 +337,7 @@ public partial class MainWindow : Window
         var dialog = new OpenFileDialog
         {
             Title = "Importer un contenu Assetto Corsa EVO",
-            Filter = "Archives ZIP (*.zip)|*.zip",
+            Filter = "Mods Assetto Corsa EVO (*.zip;*.kspkg)|*.zip;*.kspkg|Archives ZIP (*.zip)|*.zip|Packages KSPG (*.kspkg)|*.kspkg",
             Multiselect = true
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -118,7 +347,8 @@ public partial class MainWindow : Window
         {
             try
             {
-                var item = _library.Import(file, Path.GetFileNameWithoutExtension(file), "Mod", "1.0", "Inconnu");
+                var category = Path.GetExtension(file).Equals(".kspkg", StringComparison.OrdinalIgnoreCase) ? "Voiture" : "Mod";
+                var item = _library.Import(file, Path.GetFileNameWithoutExtension(file), category, "1.0", "Inconnu");
                 _items.Add(item);
                 imported++;
             }
@@ -162,6 +392,7 @@ public partial class MainWindow : Window
             try
             {
                 var (removed, changed) = _library.Uninstall(item);
+                RefreshModCarCatalog();
                 SaveLibrary();
                 _itemsView.Refresh();
                 UpdateSelection();
@@ -171,17 +402,27 @@ public partial class MainWindow : Window
             return;
         }
 
-        var destination = DestinationTextBox.Text;
-        if (string.IsNullOrWhiteSpace(destination))
+        bool isModPackage;
+        try { isModPackage = _library.ContainsModPackages(item); }
+        catch (Exception ex) { ShowError("Lecture du contenu impossible", ex); return; }
+
+        var destination = isModPackage ? GamePathDetector.GetModsDirectory() : DestinationTextBox.Text;
+        if (!isModPackage && string.IsNullOrWhiteSpace(destination))
         {
             MessageBox.Show(this, "Choisissez d’abord un dossier cible.", "Dossier requis", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (isModPackage && IsGameRunning())
+        {
+            MessageBox.Show(this, "Ferme Assetto Corsa EVO avant d’installer un mod : le jeu peut planter si ses packages changent pendant une session.", "Jeu en cours d’exécution", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         var confirm = MessageBox.Show(this, $"Installer « {item.Name} » dans :\n{destination}\n\nLes fichiers existants ne seront jamais remplacés.", "Confirmer l’installation", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes) return;
         try
         {
-            var count = _library.Install(item, destination);
+            var count = isModPackage ? _library.InstallModPackages(item, destination) : _library.Install(item, destination);
+            if (isModPackage) RefreshModCarCatalog();
             SaveLibrary();
             _itemsView.Refresh();
             UpdateSelection();
@@ -207,8 +448,18 @@ public partial class MainWindow : Window
         UpdateSelection();
     }
 
-    private void SearchTextBox_TextChanged(object sender, TextChangedEventArgs e) => _itemsView?.Refresh();
-    private void CategoryFilter_SelectionChanged(object sender, SelectionChangedEventArgs e) => _itemsView?.Refresh();
+    private void SearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _itemsView?.Refresh();
+        _carsView?.Refresh();
+        _tracksView?.Refresh();
+    }
+
+    private void CategoryFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _itemsView?.Refresh();
+        _carsView?.Refresh();
+    }
 
     private void ContentGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateSelection();
 
@@ -256,7 +507,7 @@ public partial class MainWindow : Window
 
     private void UpdateCounters()
     {
-        CountText.Text = $"{_items.Count} élément{(_items.Count == 1 ? "" : "s")}";
+        if (_currentPage == "library") CountText.Text = $"{_items.Count} élément{(_items.Count == 1 ? "" : "s")}";
         var installed = _items.Count(item => item.IsInstalled);
         StorageText.Text = $"{_items.Count} contenu(s) · {installed} installé(s)";
     }

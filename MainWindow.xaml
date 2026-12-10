@@ -3,7 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="EvoManager" Height="820" Width="1320" MinHeight="700" MinWidth="1080"
         Background="{StaticResource CanvasBrush}" Foreground="{StaticResource TextBrush}"
-        FontFamily="Segoe UI" WindowStartupLocation="CenterScreen" Loaded="MainWindow_Loaded">
+        FontFamily="Segoe UI" WindowStartupLocation="CenterScreen" Loaded="MainWindow_Loaded" AllowDrop="True"
+        PreviewDragEnter="Window_PreviewDragEnter" PreviewDragLeave="Window_PreviewDragLeave"
+        PreviewDragOver="Window_PreviewDragOver" PreviewDrop="Window_PreviewDrop">
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="230" />
@@ -79,13 +81,15 @@
 
             <Grid Grid.Row="2" Margin="0,0,0,14">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Bibliothèque" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <Border Background="#29251D" CornerRadius="10" Padding="8,3" Margin="10,0,0,0" VerticalAlignment="Center">
+                    <Button x:Name="LibraryNavButton" Content="Bibliothèque" Padding="11,8" Margin="0,0,7,0" Click="LibraryNavButton_Click" />
+                    <Button x:Name="CarsNavButton" Content="Voitures" Padding="11,8" Margin="0,0,7,0" Click="CarsNavButton_Click" />
+                    <Button x:Name="TracksNavButton" Content="Circuits" Padding="11,8" Margin="0,0,10,0" Click="TracksNavButton_Click" />
+                    <Border Background="#29251D" CornerRadius="10" Padding="8,3" VerticalAlignment="Center">
                         <TextBlock x:Name="CountText" Text="0 éléments" FontSize="10" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" />
                     </Border>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <TextBox x:Name="SearchTextBox" Width="220" ToolTip="Rechercher un contenu" TextChanged="SearchTextBox_TextChanged" />
+                    <TextBox x:Name="SearchTextBox" Width="220" ToolTip="Rechercher dans cette page" TextChanged="SearchTextBox_TextChanged" />
                     <ComboBox x:Name="CategoryFilter" Width="132" Margin="8,0,0,0" SelectionChanged="CategoryFilter_SelectionChanged" SelectedIndex="0">
                         <ComboBoxItem Content="Toutes catégories" />
                         <ComboBoxItem Content="Voiture" />
@@ -96,7 +100,8 @@
                 </StackPanel>
             </Grid>
 
-            <Border Grid.Row="3" Background="{StaticResource PanelBrush}" BorderBrush="#283136" BorderThickness="1" CornerRadius="9" ClipToBounds="True">
+            <Grid Grid.Row="3">
+            <Border x:Name="LibraryContent" Background="{StaticResource PanelBrush}" BorderBrush="#283136" BorderThickness="1" CornerRadius="9" ClipToBounds="True">
                 <DataGrid x:Name="ContentGrid" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="None" Background="{StaticResource PanelBrush}" Foreground="{StaticResource TextBrush}" BorderThickness="0" RowBackground="{StaticResource PanelBrush}" AlternatingRowBackground="#1B2125" SelectionMode="Single" SelectionUnit="FullRow" SelectionChanged="ContentGrid_SelectionChanged" RowHeight="54" FontSize="12">
                     <DataGrid.Resources>
                         <Style TargetType="DataGridCell">
@@ -136,8 +141,103 @@
                     </DataGrid.Columns>
                 </DataGrid>
             </Border>
+            <Border x:Name="CarsContent" Background="{StaticResource PanelBrush}" BorderBrush="#283136" BorderThickness="1" CornerRadius="9" ClipToBounds="True" Visibility="Collapsed">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12">
+                    <ListBox x:Name="CarsListBox" Background="Transparent" BorderThickness="0" SelectionChanged="CarsListBox_SelectionChanged">
+                        <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="CardOutline" BorderBrush="#283136" BorderThickness="1" CornerRadius="10" Margin="6">
+                                                <ContentPresenter />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="CardOutline" Property="BorderBrush" Value="{StaticResource AccentBrush}" /><Setter TargetName="CardOutline" Property="BorderThickness" Value="2" /></Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="CardOutline" Property="Opacity" Value="0.88" /></Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Width="242" Height="228" Background="#141A1F" CornerRadius="9" ClipToBounds="True">
+                                    <Grid>
+                                        <Grid.RowDefinitions><RowDefinition Height="132" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                                        <Border Grid.Row="0" Background="#252A2A">
+                                            <Grid>
+                                                <TextBlock Text="{Binding Monogram}" FontSize="44" FontWeight="Bold" Foreground="#48504F" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <Border Background="#101316" CornerRadius="4" Padding="7,3" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10">
+                                                    <TextBlock Text="{Binding Category}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" />
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                        <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="12,10,12,0" />
+                                        <TextBlock Grid.Row="2" Text="{Binding Subtitle}" FontSize="11" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis" Margin="12,4,12,0" />
+                                        <TextBlock Grid.Row="3" Text="SÉLECTIONNE POUR TA SESSION" FontSize="9" Foreground="#69757A" Margin="12,11,12,8" VerticalAlignment="Bottom" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </ScrollViewer>
+            </Border>
+            <Border x:Name="TracksContent" Background="{StaticResource PanelBrush}" BorderBrush="#283136" BorderThickness="1" CornerRadius="9" ClipToBounds="True" Visibility="Collapsed">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12">
+                    <ListBox x:Name="TracksListBox" Background="Transparent" BorderThickness="0" SelectionChanged="TracksListBox_SelectionChanged">
+                        <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="CardOutline" BorderBrush="#283136" BorderThickness="1" CornerRadius="10" Margin="6">
+                                                <ContentPresenter />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="CardOutline" Property="BorderBrush" Value="{StaticResource AccentBrush}" /><Setter TargetName="CardOutline" Property="BorderThickness" Value="2" /></Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="CardOutline" Property="Opacity" Value="0.88" /></Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Width="242" Height="228" Background="#141A1F" CornerRadius="9" ClipToBounds="True">
+                                    <Grid>
+                                        <Grid.RowDefinitions><RowDefinition Height="132" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                                        <Border Grid.Row="0" Background="#202A30">
+                                            <Grid>
+                                                <TextBlock Text="{Binding CountryCode}" FontSize="38" FontWeight="Bold" Foreground="#435057" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <Border Background="#101316" CornerRadius="4" Padding="7,3" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10">
+                                                    <TextBlock Text="CIRCUIT" FontSize="9" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" />
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                        <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="12,10,12,0" />
+                                        <TextBlock Grid.Row="2" Text="{Binding Country}" FontSize="11" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis" Margin="12,4,12,0" />
+                                        <TextBlock Grid.Row="3" Text="SÉLECTIONNE POUR TA SESSION" FontSize="9" Foreground="#69757A" Margin="12,11,12,8" VerticalAlignment="Bottom" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </ScrollViewer>
+            </Border>
+            </Grid>
 
-            <Border Grid.Row="4" Background="{StaticResource PanelBrush}" BorderBrush="#283136" BorderThickness="1" CornerRadius="9" Padding="14,12" Margin="0,14,0,0">
+            <Border x:Name="LibraryActionsPanel" Grid.Row="4" Background="{StaticResource PanelBrush}" BorderBrush="#283136" BorderThickness="1" CornerRadius="9" Padding="14,12" Margin="0,14,0,0">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="1.7*" />
@@ -174,6 +274,23 @@
                     <Button x:Name="InstallButton" Grid.Column="6" Content="Installer" VerticalAlignment="Bottom" Background="{StaticResource AccentBrush}" Foreground="#171411" BorderBrush="{StaticResource AccentBrush}" Click="InstallButton_Click" IsEnabled="False" />
                 </Grid>
             </Border>
+            <Border x:Name="CatalogLaunchPanel" Grid.Row="4" Background="{StaticResource PanelBrush}" BorderBrush="#283136" BorderThickness="1" CornerRadius="9" Padding="16,12" Margin="0,14,0,0" Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="SessionSelectionText" Text="Choisis une voiture et un circuit" FontSize="14" FontWeight="SemiBold" />
+                        <TextBlock Text="Lancement standard : le jeu s’ouvre sur son menu. Le démarrage direct d’une session sera activé avec l’intégration EVO compatible." FontSize="10" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,0" />
+                    </StackPanel>
+                    <Button x:Name="LaunchGameButton" Grid.Column="1" Content="Lancer EVO" Background="{StaticResource AccentBrush}" Foreground="#171411" BorderBrush="{StaticResource AccentBrush}" Click="LaunchGameButton_Click" IsEnabled="False" />
+                </Grid>
+            </Border>
         </Grid>
+        <Border x:Name="DropOverlay" Grid.ColumnSpan="2" Margin="22" Background="#E6101316" BorderBrush="{StaticResource AccentBrush}" BorderThickness="2" CornerRadius="18" Visibility="Collapsed" IsHitTestVisible="False">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Text="↓" FontSize="54" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" />
+                <TextBlock Text="Dépose ton ZIP ou package .KSPKG" FontSize="23" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                <TextBlock Text="EvoManager l’ajoutera à la bibliothèque et installera les packages compatibles." FontSize="13" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0" HorizontalAlignment="Center" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

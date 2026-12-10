@@ -10,4 +10,7 @@
     <RootNamespace>EvoManager</RootNamespace>
     <AssemblyName>EvoManager</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <Content Include="Assets\game-catalog.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
