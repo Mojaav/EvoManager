@@ -10,10 +10,12 @@ Gestionnaire de contenus **Windows natif** pour Assetto Corsa EVO (WPF / .NET 10
 - Bibliothèque locale avec recherche, catégories, import manuel, installation et désinstallation suivie par empreintes.
 - Pages « Voitures » et « Circuits » sous forme de cartes, avec recherche, filtres et sélection de session.
 - Catalogue de base embarqué de 79 voitures et 20 circuits, issu de la liste publique EVO 0.10 ; les voitures `.kspkg` installées localement sont ajoutées à la page Voitures.
+- Catalogue et vignettes enrichis automatiquement depuis EvoForge quand il est ouvert.
+- **Lancement direct** : choisis une voiture et un circuit, puis « Lancer EVO » prépare la session via le backend local d’EvoForge et démarre EVO directement dans la voiture sur le circuit.
 - Détection automatique du dossier Steam et mémorisation du chemin manuel en solution de repli.
 - Catalogue et archives gérés localement dans `%LOCALAPPDATA%\\EvoManager`.
 
-> Le bouton « Lancer EVO » démarre le jeu via Steam, mais EVO s’ouvre actuellement sur son menu : le choix voiture/circuit n’est pas encore transmis à une session. Le jeu n’expose pas de paramètre de lancement confirmé pour cela. Le chargeur communautaire trouvé est construit pour EVO 0.9.1, alors que le jeu installé est en 0.10 ; je ne l’installe donc pas dans ce dossier incompatible.
+> Le lancement direct nécessite **EvoForge** (testé avec la version 1.1.64) en cours d’exécution. Si EvoForge n’est pas démarré, EvoManager tente de l’ouvrir via `evoforge://open`. En cas d’échec, un repli propose le lancement Steam classique, qui ouvre le menu du jeu. La voiture est transmise à la session ; le circuit et le tracé par défaut sont écrits dans la session EVO, et EvoForge pilote l’enchaînement des écrans du jeu.
 
 ## Développement
 

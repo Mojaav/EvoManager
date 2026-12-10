@@ -172,7 +172,8 @@
                                         <Grid.RowDefinitions><RowDefinition Height="132" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                                         <Border Grid.Row="0" Background="#252A2A">
                                             <Grid>
-                                                <TextBlock Text="{Binding Monogram}" FontSize="44" FontWeight="Bold" Foreground="#48504F" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <Image Source="{Binding ThumbnailPath}" Stretch="UniformToFill" />
+                                                <TextBlock x:Name="CarMonogram" Text="{Binding Monogram}" FontSize="44" FontWeight="Bold" Foreground="#78817F" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 <Border Background="#101316" CornerRadius="4" Padding="7,3" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10">
                                                     <TextBlock Text="{Binding Category}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" />
                                                 </Border>
@@ -183,6 +184,9 @@
                                         <TextBlock Grid.Row="3" Text="SÉLECTIONNE POUR TA SESSION" FontSize="9" Foreground="#69757A" Margin="12,11,12,8" VerticalAlignment="Bottom" />
                                     </Grid>
                                 </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding HasThumbnail}" Value="True"><Setter TargetName="CarMonogram" Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                </DataTemplate.Triggers>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
@@ -219,17 +223,21 @@
                                         <Grid.RowDefinitions><RowDefinition Height="132" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                                         <Border Grid.Row="0" Background="#202A30">
                                             <Grid>
-                                                <TextBlock Text="{Binding CountryCode}" FontSize="38" FontWeight="Bold" Foreground="#435057" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <Image Source="{Binding ThumbnailPath}" Stretch="UniformToFill" />
+                                                <TextBlock x:Name="TrackMonogram" Text="{Binding CountryCode}" FontSize="38" FontWeight="Bold" Foreground="#859399" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 <Border Background="#101316" CornerRadius="4" Padding="7,3" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10">
                                                     <TextBlock Text="CIRCUIT" FontSize="9" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" />
                                                 </Border>
                                             </Grid>
                                         </Border>
                                         <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="12,10,12,0" />
-                                        <TextBlock Grid.Row="2" Text="{Binding Country}" FontSize="11" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis" Margin="12,4,12,0" />
+                                        <TextBlock Grid.Row="2" Text="{Binding LayoutSummary}" FontSize="11" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis" Margin="12,4,12,0" />
                                         <TextBlock Grid.Row="3" Text="SÉLECTIONNE POUR TA SESSION" FontSize="9" Foreground="#69757A" Margin="12,11,12,8" VerticalAlignment="Bottom" />
                                     </Grid>
                                 </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding HasThumbnail}" Value="True"><Setter TargetName="TrackMonogram" Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                </DataTemplate.Triggers>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>

@@ -20,6 +20,7 @@ public partial class MainWindow : Window
 {
     private readonly ContentLibrary _library = new();
     private readonly TargetPathStore _targetPathStore = new();
+    private readonly EvoForgeBridge _evoForge = new();
     private readonly ObservableCollection<ContentItem> _items = [];
     private readonly ObservableCollection<CarCatalogEntry> _cars = [];
     private readonly ObservableCollection<TrackCatalogEntry> _tracks = [];
@@ -27,6 +28,7 @@ public partial class MainWindow : Window
     private ICollectionView _carsView = null!;
     private ICollectionView _tracksView = null!;
     private string _currentPage = "library";
+    private string _catalogSource = "Catalogue embarqué";
     private CarCatalogEntry? _selectedCar;
     private TrackCatalogEntry? _selectedTrack;
     private ContentItem? SelectedItem => ContentGrid.SelectedItem as ContentItem;
@@ -47,6 +49,7 @@ public partial class MainWindow : Window
         {
             foreach (var item in _library.Load()) _items.Add(item);
             var gameCatalog = new GameContentCatalog().Load();
+            _catalogSource = gameCatalog.Source;
             foreach (var car in gameCatalog.Cars) _cars.Add(car);
             foreach (var track in gameCatalog.Tracks) _tracks.Add(track);
             RefreshModCarCatalog();
@@ -140,8 +143,8 @@ public partial class MainWindow : Window
         LibraryNavButton.Background = (System.Windows.Media.Brush)FindResource(page == "library" ? "AccentBrush" : "PanelLightBrush");
         CarsNavButton.Background = (System.Windows.Media.Brush)FindResource(page == "cars" ? "AccentBrush" : "PanelLightBrush");
         TracksNavButton.Background = (System.Windows.Media.Brush)FindResource(page == "tracks" ? "AccentBrush" : "PanelLightBrush");
-        if (page == "cars") CountText.Text = $"{_cars.Count} voitures";
-        else if (page == "tracks") CountText.Text = $"{_tracks.Count} circuits";
+        if (page == "cars") CountText.Text = $"{_cars.Count} voitures · {_catalogSource}";
+        else if (page == "tracks") CountText.Text = $"{_tracks.Count} circuits · {_catalogSource}";
         else UpdateCounters();
         _itemsView.Refresh();
         _carsView.Refresh();
@@ -176,31 +179,101 @@ public partial class MainWindow : Window
         LaunchGameButton.IsEnabled = car is not null && track is not null;
     }
 
-    private void LaunchGameButton_Click(object sender, RoutedEventArgs e)
+    private void LaunchGameButton_Click(object sender, RoutedEventArgs e) => _ = LaunchSessionAsync();
+
+    private async Task LaunchSessionAsync()
     {
         if (_selectedCar is null || _selectedTrack is null) return;
         if (IsGameRunning())
         {
-            MessageBox.Show(this, "Assetto Corsa EVO est déjà ouvert. Le jeu ne permet pas de changer la session depuis cette application pour le moment.", "EVO est déjà lancé", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "Assetto Corsa EVO est déjà ouvert. Ferme-le avant de lancer une nouvelle session depuis EvoManager.", "EVO est déjà lancé", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+
+        var originalContent = LaunchGameButton.Content;
+        LaunchGameButton.IsEnabled = false;
+        LaunchGameButton.Content = "Préparation…";
+        SessionSelectionText.Text = $"Préparation de {_selectedCar.Name} sur {_selectedTrack.Name}…";
         try
         {
-            Process.Start(new ProcessStartInfo { FileName = "steam://run/3058630", UseShellExecute = true });
-            MessageBox.Show(this, $"EVO démarre. Ta sélection est {_selectedCar.Name} sur {_selectedTrack.Name}, mais le jeu s’ouvrira sur son menu et tu devras encore confirmer la session dans EVO. Le lancement direct nécessite un module in-game compatible avec la version 0.10.", "Lancement du jeu", MessageBoxButton.OK, MessageBoxImage.Information);
+            var result = await _evoForge.LaunchAsync(_selectedCar.Id, _selectedCar.Name, _selectedTrack.Id, _selectedTrack.Name);
+
+            if (result.Status == ForgeLaunchStatus.Unavailable && TryStartEvoForge())
+            {
+                LaunchGameButton.Content = "Démarrage d’EvoForge…";
+                SessionSelectionText.Text = "EvoForge démarre, la session suivra automatiquement…";
+                if (await _evoForge.WaitUntilAvailableAsync(TimeSpan.FromSeconds(35)))
+                    result = await _evoForge.LaunchAsync(_selectedCar.Id, _selectedCar.Name, _selectedTrack.Id, _selectedTrack.Name);
+            }
+
+            if (result.Status == ForgeLaunchStatus.Unavailable)
+            {
+                var fallback = MessageBox.Show(this,
+                    "EvoForge n’a pas pu être joint, donc la session directe n’est pas possible.\n\nLancer EVO par Steam à la place ? Le jeu s’ouvrira sur son menu et il faudra choisir la voiture et le circuit à la main.",
+                    "Lancement direct indisponible", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (fallback == MessageBoxResult.Yes)
+                {
+                    Process.Start(new ProcessStartInfo { FileName = "steam://run/3058630", UseShellExecute = true });
+                    return;
+                }
+                SessionSelectionText.Text = "Lancement annulé : EvoForge est requis pour la session directe.";
+                return;
+            }
+
+            if (result.Status == ForgeLaunchStatus.Success)
+            {
+                SessionSelectionText.Text = $"{_selectedCar.Name}  ·  {_selectedTrack.Name}  ·  lancement direct demandé";
+                MessageBox.Show(this, result.Message, "Session directe", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else if (result.Status == ForgeLaunchStatus.GameRunning)
+            {
+                SessionSelectionText.Text = "EVO est déjà en cours d’exécution.";
+                MessageBox.Show(this, result.Message, "EVO est déjà lancé", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else
+            {
+                SessionSelectionText.Text = "La session directe a échoué.";
+                var details = result.Details.Count > 0 ? "\n\n" + string.Join("\n", result.Details.Take(8)) : "";
+                MessageBox.Show(this, result.Message + details, "Lancement direct impossible", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
-        catch (Exception ex) { ShowError("Impossible de lancer Assetto Corsa EVO", ex); }
+        catch (Exception ex)
+        {
+            SessionSelectionText.Text = "La session directe a échoué.";
+            ShowError("Lancement direct de la session", ex);
+        }
+        finally
+        {
+            LaunchGameButton.Content = originalContent;
+            UpdateCatalogSelection();
+            if (_selectedCar is not null && _selectedTrack is not null)
+                SessionSelectionText.Text = $"{_selectedCar.Name}  ·  {_selectedTrack.Name}";
+        }
+    }
+
+    private static bool TryStartEvoForge()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = "evoforge://open", UseShellExecute = true });
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        var hasSavedPath = false;
         try
         {
             var savedPath = _targetPathStore.Load();
             if (!string.IsNullOrWhiteSpace(savedPath))
             {
                 ApplyTargetPath(savedPath, "Dossier mémorisé sur cet ordinateur");
-                return;
+                hasSavedPath = true;
             }
         }
         catch (Exception ex)
@@ -208,7 +281,37 @@ public partial class MainWindow : Window
             TargetPathStatusText.Text = $"Lecture du chemin mémorisé impossible : {ex.Message}";
         }
 
-        await DetectTargetPathAsync(showNotFoundMessage: false);
+        if (!hasSavedPath) await DetectTargetPathAsync(showNotFoundMessage: false);
+        await TryLoadEvoForgeCatalogAsync();
+    }
+
+    private async Task TryLoadEvoForgeCatalogAsync()
+    {
+        try
+        {
+            var catalog = await _evoForge.TryLoadCatalogAsync();
+            if (catalog is null) return;
+
+            _selectedCar = null;
+            _selectedTrack = null;
+            CarsListBox.SelectedItem = null;
+            TracksListBox.SelectedItem = null;
+            _cars.Clear();
+            _tracks.Clear();
+            _catalogSource = catalog.Source;
+            foreach (var car in catalog.Cars) _cars.Add(car);
+            foreach (var track in catalog.Tracks) _tracks.Add(track);
+            RefreshModCarCatalog();
+            _carsView.Refresh();
+            _tracksView.Refresh();
+            if (_currentPage == "cars") CountText.Text = $"{_cars.Count} voitures · {_catalogSource}";
+            else if (_currentPage == "tracks") CountText.Text = $"{_tracks.Count} circuits · {_catalogSource}";
+            UpdateCatalogSelection();
+        }
+        catch (Exception)
+        {
+            // EvoForge reste optionnel : le catalogue embarqué demeure utilisable.
+        }
     }
 
     private void Window_PreviewDragEnter(object sender, DragEventArgs e)

@@ -1,3 +1,5 @@
+using System.IO;
+
 namespace EvoManager.Models;
 
 public sealed class GameCatalog
@@ -17,6 +19,8 @@ public sealed class CarCatalogEntry
     public string Category { get; set; } = "";
     public string Year { get; set; } = "";
     public string YearLabel => string.IsNullOrWhiteSpace(Year) ? Category : $"{Year} · {Category}";
+    public string ThumbnailPath { get; set; } = "";
+    public bool HasThumbnail => !string.IsNullOrWhiteSpace(ThumbnailPath) && File.Exists(ThumbnailPath);
     public string Subtitle => string.Join(" · ", new[] { Brand, Year }.Where(value => !string.IsNullOrWhiteSpace(value)));
     public string Monogram => string.IsNullOrWhiteSpace(Brand) ? "EVO" : Brand[..Math.Min(3, Brand.Length)].ToUpperInvariant();
 }
@@ -26,5 +30,9 @@ public sealed class TrackCatalogEntry
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Country { get; set; } = "";
-    public string CountryCode => string.IsNullOrWhiteSpace(Country) ? "TRACK" : Country[..Math.Min(3, Country.Length)].ToUpperInvariant();
+    public int LayoutCount { get; set; }
+    public string ThumbnailPath { get; set; } = "";
+    public bool HasThumbnail => !string.IsNullOrWhiteSpace(ThumbnailPath) && File.Exists(ThumbnailPath);
+    public string CountryCode => string.IsNullOrWhiteSpace(Country) ? "TRACK" : Country.Length == 3 ? Country.ToUpperInvariant() : Country[..Math.Min(3, Country.Length)].ToUpperInvariant();
+    public string LayoutSummary => LayoutCount > 0 ? $"{Country} · {LayoutCount} tracé(s)" : Country;
 }
