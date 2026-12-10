@@ -40,5 +40,13 @@ content\cars\common_phsx\tyres\road\road_215_35_18.tyre        -> ...\road\road_
 content\cars\common_phsx\tyres\supercar\supercar_215_35_18.tyre-> ...\supercar\supercar_255_35_21.tyre
 ```
 
-The original `Tools\aceconv.exe` is unmodified. The donor car template is generated locally from the player's own `content.kspkg` with `aceconv make-donor`; no game content is redistributed.
+The original `Tools\aceconv.exe` is unmodified. During the native C# transition, `aceconv-compat.exe` remains used for the `car` and `check-car` commands; no game content is redistributed.
+
+## Native C# `.kspkg` & Donor Port (EvoManager)
+
+EvoManager replaces `aceconv make-donor` at runtime with a native C# implementation derived from **ACECM** (`src/io/kspkg.rs`, `src/donor.rs`, `src/donor_layout.tsv`, and `src/donor_local.tsv` by WhoaThatCombo), under the terms of the **GNU General Public License v3.0** (`Tools\aceconv-LICENSE.txt`):
+
+- `Services\KspkgArchive.cs`: random-access `.kspkg` reader (64 MiB FNV-1a-64 sorted index table, 64-bit word XOR decryption) and atomic package writer (`KspkgWriter`).
+- `Services\NativeDonorBuilder.cs` and `Assets\donor\donor_{layout,local}.tsv`: native C# builder producing `ks_modded_car.zip`, the four PBR reference materials (`refmats\*.material`), the `.carelectronics` template, and the BC7 Mode 6 tiled neutral `modded_brand` textures directly from the player's own `content.kspkg`, with dynamic stock tyre resolution for EVO 0.10+ load-index filenames (`_li84`, etc.).
+
 

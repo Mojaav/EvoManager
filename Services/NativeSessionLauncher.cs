@@ -36,10 +36,7 @@ public sealed class NativeSessionLauncher
     private const int PracticeHour = 14;
     private const int PracticeMinute = 0;
     private const int ClearWeatherIndex = 0;
-    private const int KspkgTableBytes = 64 * 1024 * 1024;
-    private const int KspkgBucketBytes = 256;
 
-    private static readonly byte[] KspkgXorKey = [0xc1, 0x35, 0x11, 0x7d, 0xa9, 0x21, 0x97, 0x9f];
     private static readonly Regex CarPathRegex = new(@"^content\\cars\\([^\\]+)\\", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex TrackPathRegex = new(@"^content\\tracks\\([^\\]+)(?:\\|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
@@ -838,31 +835,11 @@ public sealed class NativeSessionLauncher
         var matches = new List<string>();
         try
         {
-            using var stream = new FileStream(packagePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            if (stream.Length < KspkgTableBytes) return matches;
-
-            stream.Seek(-KspkgTableBytes, SeekOrigin.End);
-            var table = new byte[KspkgTableBytes];
-            stream.ReadExactly(table);
-            XorKspkgBuffer(table);
-
-            for (var offset = 0; offset < table.Length; offset += KspkgBucketBytes)
+            using var archive = KspkgArchive.Open(packagePath);
+            foreach (var entry in archive.FileEntries)
             {
-                var bucket = table.AsSpan(offset, KspkgBucketBytes);
-                if (bucket[0] == 0) continue;
-                var kind = BitConverter.ToUInt16(bucket.Slice(228, 2));
-                if (kind == 1) continue; // directory entry
-
-                var nameSlice = bucket[..228];
-                var zeroIdx = nameSlice.IndexOf((byte)0);
-                var length = zeroIdx < 0 ? 228 : zeroIdx;
-                if (length < wantedPrefix.Length) continue;
-
-                // Fast ASCII case-insensitive prefix filter before allocating a string
-                if ((nameSlice[0] | 0x20) != 'c') continue;
-                var entryPath = Encoding.UTF8.GetString(nameSlice[..length]);
-                if (entryPath.StartsWith(wantedPrefix, StringComparison.OrdinalIgnoreCase))
-                    matches.Add(entryPath);
+                if (entry.Path.StartsWith(wantedPrefix, StringComparison.OrdinalIgnoreCase))
+                    matches.Add(entry.Path);
             }
         }
         catch (Exception)
@@ -870,17 +847,6 @@ public sealed class NativeSessionLauncher
             // Package inspection is a best-effort enrichment; fall back to standard naming on I/O errors.
         }
         return matches;
-    }
-
-    private static void XorKspkgBuffer(Span<byte> buffer)
-    {
-        var keyWord = BitConverter.ToUInt64(KspkgXorKey);
-        var words = MemoryMarshal.Cast<byte, ulong>(buffer);
-        for (var i = 0; i < words.Length; i++)
-            words[i] ^= keyWord;
-
-        for (var i = words.Length * 8; i < buffer.Length; i++)
-            buffer[i] ^= KspkgXorKey[i & 7];
     }
 
     private static (TrackDescriptor Track, string Layout, string Event) ResolveTrackTarget(TrackCatalogEntry entry)

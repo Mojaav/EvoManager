@@ -29,13 +29,24 @@ public sealed record Ac1ConversionResult(
     IReadOnlyList<string> Log);
 
 /// <summary>
-/// Converts Assetto Corsa 1 car mods to EVO packages with the bundled aceconv tool.
-/// The donor template is generated locally from the player's own content.kspkg.
+/// Converts Assetto Corsa 1 car mods to EVO packages.
+/// The donor template and PBR reference materials are built natively in C# from the player's
+/// own content.kspkg (<see cref="NativeDonorBuilder"/>); the car compilation and validation
+/// stages still delegate to the bundled aceconv tool during the native transition.
 /// </summary>
 public sealed class Ac1Converter
 {
     private static readonly Regex IdPattern = new("^ks_[a-z0-9_]{10,34}$", RegexOptions.Compiled);
     private static readonly Regex JsonStringPattern = new("\"([A-Za-z0-9_]+)\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"", RegexOptions.Compiled);
+
+    private readonly string? _donorRootOverride;
+    private readonly string? _convertedRootOverride;
+
+    public Ac1Converter(string? donorRootOverride = null, string? convertedRootOverride = null)
+    {
+        _donorRootOverride = donorRootOverride;
+        _convertedRootOverride = convertedRootOverride;
+    }
 
     public string ConverterPath { get; } = Path.Combine(AppContext.BaseDirectory, "Tools", "aceconv.exe");
 
@@ -80,7 +91,7 @@ public sealed class Ac1Converter
 
             var contentPackage = FindContentPackage(gameDirectory);
             var compatibleConverter = EnsureCompatibleConverter();
-            var (donorZip, refmats) = await EnsureDonorAsync(contentPackage, compatibleConverter, Report, cancellationToken);
+            var (donorZip, refmats) = await EnsureDonorAsync(contentPackage, Report, cancellationToken);
 
             Report("Préparation du mod source…");
             var ownsStaging = false;
@@ -93,8 +104,9 @@ public sealed class Ac1Converter
                 if (info.ModelIsProtected)
                     throw new InvalidDataException("Ce modèle est chiffré par son auteur (protection CSP) : demande une version non protégée à l’auteur.");
 
-                var convertedRoot = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EvoManager", "Converted");
+                var convertedRoot = string.IsNullOrWhiteSpace(_convertedRootOverride)
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EvoManager", "Converted")
+                    : Path.GetFullPath(_convertedRootOverride);
                 var outDirectory = Path.Combine(convertedRoot, $"{modId}-{DateTime.Now:yyyyMMdd-HHmmss}");
                 Directory.CreateDirectory(outDirectory);
                 var packagePath = Path.Combine(outDirectory, modId + ".kspkg");
@@ -230,10 +242,8 @@ public sealed class Ac1Converter
     }
 
     /// <summary>
-    /// The converter's donor template has to be built from the player's own
-    /// content.kspkg. Its stock tyre list predates EVO 0.10's load-index names,
-    /// so a local copy of aceconv is patched to point those three templates at
-    /// same-size stock tyres before the donor is generated.
+    /// Keeps a EVO 0.10-compatible copy of aceconv.exe for the transitional <c>car</c> and
+    /// <c>check-car</c> stages (donor generation itself is now handled natively by <see cref="NativeDonorBuilder"/>).
     /// </summary>
     private static string EnsureCompatibleConverter()
     {
@@ -282,39 +292,48 @@ public sealed class Ac1Converter
         }
     }
 
-    private static async Task<(string DonorZip, string Refmats)> EnsureDonorAsync(
+    private async Task<(string DonorZip, string Refmats)> EnsureDonorAsync(
         string contentPackage,
-        string converter,
         Action<string> report,
         CancellationToken cancellationToken)
     {
-        var donorRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EvoManager", "donor");
-        var zip = Path.Combine(donorRoot, "ks_modded_car.zip");
+        var donorRoot = string.IsNullOrWhiteSpace(_donorRootOverride)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EvoManager", "donor")
+            : Path.GetFullPath(_donorRootOverride);
+
+        var zip = Path.Combine(donorRoot, NativeDonorBuilder.DonorZipFileName);
         var refmats = Path.Combine(donorRoot, "refmats");
+        var elecTemplate = Path.Combine(
+            donorRoot, "templates", "ks_audi_r8_lms_gt4_evo_mod_mech_1", "data", "ks_audi_r8_lms_gt4_evo_elec.carelectronics");
         var stampPath = Path.Combine(donorRoot, "stamp.txt");
         var stamp = DonorStamp(contentPackage);
 
         if (File.Exists(zip)
             && File.Exists(Path.Combine(refmats, "simple_refmat.material"))
+            && File.Exists(elecTemplate)
             && File.Exists(stampPath)
-            && File.ReadAllText(stampPath) == stamp)
+            && File.ReadAllText(stampPath).Trim() == stamp)
             return (zip, refmats);
 
-        report("Génération du modèle donneur depuis content.kspkg (une seule fois)…");
+        report("Génération native du modèle donneur depuis content.kspkg (une seule fois)…");
+        var parentDir = Path.GetDirectoryName(donorRoot);
+        if (!string.IsNullOrEmpty(parentDir))
+            Directory.CreateDirectory(parentDir);
+
         var temporary = donorRoot + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
             Directory.CreateDirectory(temporary);
-            var code = await RunConverterAsync(
-                converter, ["make-donor", contentPackage, temporary], temporary, "2", contentPackage, report, cancellationToken);
-            if (code != 0) throw new InvalidOperationException($"La génération du donneur a échoué (code {code}).");
-            if (!File.Exists(Path.Combine(temporary, "ks_modded_car.zip")))
-                throw new InvalidOperationException("La génération du donneur n’a pas produit de modèle.");
+            await Task.Run(
+                () => NativeDonorBuilder.BuildToDirectory(contentPackage, temporary, report, cancellationToken),
+                cancellationToken);
 
+            if (!File.Exists(Path.Combine(temporary, NativeDonorBuilder.DonorZipFileName)))
+                throw new InvalidOperationException("La génération native du donneur n’a pas produit de modèle.");
+
+            File.WriteAllText(Path.Combine(temporary, "stamp.txt"), stamp);
             if (Directory.Exists(donorRoot)) Directory.Delete(donorRoot, true);
             Directory.Move(temporary, donorRoot);
-            File.WriteAllText(stampPath, stamp);
             return (zip, refmats);
         }
         finally
@@ -323,11 +342,8 @@ public sealed class Ac1Converter
         }
     }
 
-    private static string DonorStamp(string contentPackage)
-    {
-        var info = new FileInfo(contentPackage);
-        return $"v1 {info.Length} {info.LastWriteTimeUtc.Ticks}";
-    }
+    private static string DonorStamp(string contentPackage) =>
+        NativeDonorBuilder.ComputeStamp(contentPackage);
 
     private static void ValidateSource(string sourcePath)
     {
