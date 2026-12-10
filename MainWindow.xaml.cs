@@ -22,7 +22,7 @@ public partial class MainWindow : Window
 {
     private readonly ContentLibrary _library = new();
     private readonly TargetPathStore _targetPathStore = new();
-    private readonly EvoForgeBridge _evoForge = new();
+    private readonly NativeSessionLauncher _sessionLauncher = new();
     private readonly Ac1Converter _converter = new();
     private readonly ObservableCollection<ContentItem> _items = [];
     private readonly ObservableCollection<CarCatalogEntry> _cars = [];
@@ -31,7 +31,8 @@ public partial class MainWindow : Window
     private ICollectionView _carsView = null!;
     private ICollectionView _tracksView = null!;
     private string _currentPage = "library";
-    private string _catalogSource = "Catalogue embarqué";
+    private string _catalogSource = "Catalogue embarqué + mods locaux";
+    private string _tracksCatalogSource = "Catalogue embarqué";
     private CarCatalogEntry? _selectedCar;
     private TrackCatalogEntry? _selectedTrack;
     private Ac1CarInfo? _converterCar;
@@ -57,7 +58,7 @@ public partial class MainWindow : Window
         {
             foreach (var item in _library.Load()) _items.Add(item);
             var gameCatalog = new GameContentCatalog().Load();
-            _catalogSource = gameCatalog.Source;
+            _tracksCatalogSource = "Catalogue embarqué";
             foreach (var car in gameCatalog.Cars) _cars.Add(car);
             foreach (var track in gameCatalog.Tracks) _tracks.Add(track);
             RefreshModCarCatalog();
@@ -101,19 +102,24 @@ public partial class MainWindow : Window
         var modsDirectory = GamePathDetector.GetModsDirectory();
         if (!Directory.Exists(modsDirectory)) return;
 
-        // EvoForge already lists installed mod cars with their real names. The package
-        // file name is the EvoForge car id, so only add a fallback entry when that id
-        // is not in the catalogue yet.
-        var knownIds = new HashSet<string>(_cars.Select(car => NormalizeCarId(car.Id)), StringComparer.OrdinalIgnoreCase);
+        // Scan installed .kspkg packages in Saved Games\ACE\mods; the package file name
+        // without extension is the car's in-game folder id.
+        var knownIds = new HashSet<string>(
+            _cars.SelectMany(car => new[] { NormalizeCarId(car.Id), NormalizeCarId(car.GameId) })
+                 .Where(id => !string.IsNullOrWhiteSpace(id)),
+            StringComparer.OrdinalIgnoreCase);
         var knownNames = new HashSet<string>(_cars.Select(car => NormalizeCarName(car.Name)), StringComparer.OrdinalIgnoreCase);
+        var modCount = 0;
         foreach (var file in Directory.EnumerateFiles(modsDirectory, "*.kspkg", SearchOption.TopDirectoryOnly).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
         {
             var name = Path.GetFileNameWithoutExtension(file);
             if (string.IsNullOrWhiteSpace(name)) continue;
             if (knownIds.Contains(NormalizeCarId(name)) || knownNames.Contains(NormalizeCarName(name))) continue;
-            _cars.Add(new CarCatalogEntry { Id = name, Name = name, Brand = "Mod", Category = "Mod" });
+            _cars.Add(new CarCatalogEntry { Id = name, GameId = name, Name = name, Brand = "Mod", Category = "Mod" });
             knownIds.Add(NormalizeCarId(name));
+            modCount++;
         }
+        _catalogSource = modCount > 0 ? $"Catalogue embarqué + {modCount} mod(s)" : "Catalogue embarqué";
         _carsView?.Refresh();
     }
 
@@ -189,7 +195,7 @@ public partial class MainWindow : Window
         CategoryFilter.SelectedIndex = 0;
         SearchTextBox.Clear();
         if (page == "cars") CountText.Text = $"{_cars.Count} VOITURES · {_catalogSource}";
-        else if (page == "tracks") CountText.Text = $"{_tracks.Count} CIRCUITS · {_catalogSource}";
+        else if (page == "tracks") CountText.Text = $"{_tracks.Count} CIRCUITS · {_tracksCatalogSource}";
         else if (page == "converter") CountText.Text = "AC1 → EVO";
         else UpdateCounters();
         _itemsView.Refresh();
@@ -244,56 +250,37 @@ public partial class MainWindow : Window
         }
 
         var originalContent = LaunchGameButton.Content;
+        var targetDirectory = DestinationTextBox.Text;
+        var selectedCar = _selectedCar;
+        var selectedTrack = _selectedTrack;
         LaunchGameButton.IsEnabled = false;
         LaunchGameButton.Content = "Préparation…";
-        SessionSelectionText.Text = $"Préparation de {_selectedCar.Name} sur {_selectedTrack.Name}…";
+        SessionSelectionText.Text = $"Préparation native de {selectedCar.Name} sur {selectedTrack.Name}…";
         try
         {
-            var result = await _evoForge.LaunchAsync(_selectedCar.Id, _selectedCar.Name, _selectedTrack.Id, _selectedTrack.Name);
+            var result = await Task.Run(() => _sessionLauncher.LaunchSession(selectedCar, selectedTrack, targetDirectory));
 
-            if (result.Status == ForgeLaunchStatus.Unavailable && TryStartEvoForge())
+            if (result.Status == NativeLaunchStatus.Success)
             {
-                LaunchGameButton.Content = "Démarrage d’EvoForge…";
-                SessionSelectionText.Text = "EvoForge démarre, la session suivra automatiquement…";
-                if (await _evoForge.WaitUntilAvailableAsync(TimeSpan.FromSeconds(35)))
-                    result = await _evoForge.LaunchAsync(_selectedCar.Id, _selectedCar.Name, _selectedTrack.Id, _selectedTrack.Name);
+                SessionSelectionText.Text = $"{selectedCar.Name}  ·  {selectedTrack.Name}  ·  session préparée et jeu lancé";
+                MessageBox.Show(this, result.Message, "Lancement natif", MessageBoxButton.OK, MessageBoxImage.Information);
             }
-
-            if (result.Status == ForgeLaunchStatus.Unavailable)
-            {
-                var fallback = MessageBox.Show(this,
-                    "EvoForge n’a pas pu être joint, donc la session directe n’est pas possible.\n\nLancer EVO par Steam à la place ? Le jeu s’ouvrira sur son menu et il faudra choisir la voiture et le circuit à la main.",
-                    "Lancement direct indisponible", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-                if (fallback == MessageBoxResult.Yes)
-                {
-                    Process.Start(new ProcessStartInfo { FileName = "steam://run/3058630", UseShellExecute = true });
-                    return;
-                }
-                SessionSelectionText.Text = "Lancement annulé : EvoForge est requis pour la session directe.";
-                return;
-            }
-
-            if (result.Status == ForgeLaunchStatus.Success)
-            {
-                SessionSelectionText.Text = $"{_selectedCar.Name}  ·  {_selectedTrack.Name}  ·  lancement direct demandé";
-                MessageBox.Show(this, result.Message, "Session directe", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            else if (result.Status == ForgeLaunchStatus.GameRunning)
+            else if (result.Status == NativeLaunchStatus.GameRunning)
             {
                 SessionSelectionText.Text = "EVO est déjà en cours d’exécution.";
                 MessageBox.Show(this, result.Message, "EVO est déjà lancé", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             else
             {
-                SessionSelectionText.Text = "La session directe a échoué.";
+                SessionSelectionText.Text = "Le lancement natif a échoué.";
                 var details = result.Details.Count > 0 ? "\n\n" + string.Join("\n", result.Details.Take(8)) : "";
-                MessageBox.Show(this, result.Message + details, "Lancement direct impossible", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, result.Message + details, "Lancement natif impossible", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
         catch (Exception ex)
         {
-            SessionSelectionText.Text = "La session directe a échoué.";
-            ShowError("Lancement direct de la session", ex);
+            SessionSelectionText.Text = "Le lancement natif a échoué.";
+            ShowError("Lancement natif de la session", ex);
         }
         finally
         {
@@ -301,19 +288,6 @@ public partial class MainWindow : Window
             UpdateCatalogSelection();
             if (_selectedCar is not null && _selectedTrack is not null)
                 SessionSelectionText.Text = $"{_selectedCar.Name}  ·  {_selectedTrack.Name}";
-        }
-    }
-
-    private static bool TryStartEvoForge()
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo { FileName = "evoforge://open", UseShellExecute = true });
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
         }
     }
 
@@ -335,37 +309,6 @@ public partial class MainWindow : Window
         }
 
         if (!hasSavedPath) await DetectTargetPathAsync(showNotFoundMessage: false);
-        await TryLoadEvoForgeCatalogAsync();
-    }
-
-    private async Task TryLoadEvoForgeCatalogAsync()
-    {
-        try
-        {
-            var catalog = await _evoForge.TryLoadCatalogAsync();
-            if (catalog is null) return;
-
-            _selectedCar = null;
-            _selectedTrack = null;
-            CarsListBox.SelectedItem = null;
-            TracksListBox.SelectedItem = null;
-            _cars.Clear();
-            _tracks.Clear();
-            _catalogSource = catalog.Source;
-            foreach (var car in catalog.Cars) _cars.Add(car);
-            foreach (var track in catalog.Tracks) _tracks.Add(track);
-            RefreshModCarCatalog();
-            _carsView.Refresh();
-            _tracksView.Refresh();
-            if (_currentPage == "cars") CountText.Text = $"{_cars.Count} VOITURES · {_catalogSource}";
-            else if (_currentPage == "tracks") CountText.Text = $"{_tracks.Count} CIRCUITS · {_catalogSource}";
-            UpdateCounters();
-            UpdateCatalogSelection();
-        }
-        catch (Exception)
-        {
-            // EvoForge reste optionnel : le catalogue embarqué demeure utilisable.
-        }
     }
 
     private void Window_PreviewDragEnter(object sender, DragEventArgs e)

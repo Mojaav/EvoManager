@@ -3,7 +3,6 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Microsoft.Win32;
 
 namespace EvoManager.Services;
 
@@ -31,8 +30,7 @@ public sealed record Ac1ConversionResult(
 
 /// <summary>
 /// Converts Assetto Corsa 1 car mods to EVO packages with the bundled aceconv tool.
-/// The donor template comes from EvoForge (its sample mod and material templates),
-/// which keeps the conversion working when the game content package changes.
+/// The donor template is generated locally from the player's own content.kspkg.
 /// </summary>
 public sealed class Ac1Converter
 {
@@ -150,7 +148,7 @@ public sealed class Ac1Converter
                 if (File.Exists(manifestPath))
                     File.Copy(manifestPath, Path.Combine(modsDirectory, Path.GetFileName(manifestPath)), true);
                 Report($"Installé dans {target}");
-                Report("Terminé. EvoForge détectera la voiture au prochain rafraîchissement.");
+                Report("Terminé. La voiture apparaîtra dans le catalogue au prochain rafraîchissement.");
                 return new Ac1ConversionResult(true, $"Voiture convertie et installée : {target}", target, Snapshot(log));
             }
             finally
@@ -523,68 +521,5 @@ public sealed class Ac1Converter
         try { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-    }
-}
-
-/// <summary>Locates EvoForge's install folder, which carries the local conversion donor.</summary>
-public static class EvoForgeLocator
-{
-    public static IEnumerable<string> FindInstallDirectories()
-    {
-        var found = new List<string>();
-
-        foreach (var process in Process.GetProcessesByName("EvoForge"))
-        {
-            try
-            {
-                var executable = process.MainModule?.FileName;
-                if (!string.IsNullOrWhiteSpace(executable)) Add(found, Path.GetDirectoryName(executable));
-            }
-            catch (System.ComponentModel.Win32Exception) { }
-            catch (InvalidOperationException) { }
-            finally { process.Dispose(); }
-        }
-
-        const string uninstallPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
-        foreach (var (hive, view) in new[]
-                 {
-                     (RegistryHive.CurrentUser, RegistryView.Registry64),
-                     (RegistryHive.LocalMachine, RegistryView.Registry64),
-                     (RegistryHive.LocalMachine, RegistryView.Registry32)
-                 })
-        {
-            try
-            {
-                using var baseKey = RegistryKey.OpenBaseKey(hive, view);
-                using var uninstallKey = baseKey.OpenSubKey(uninstallPath);
-                if (uninstallKey is null) continue;
-                foreach (var name in uninstallKey.GetSubKeyNames())
-                {
-                    using var appKey = uninstallKey.OpenSubKey(name);
-                    var displayName = appKey?.GetValue("DisplayName") as string;
-                    if (displayName?.Contains("EvoForge", StringComparison.OrdinalIgnoreCase) != true) continue;
-                    Add(found, appKey?.GetValue("InstallLocation") as string);
-                    var icon = appKey?.GetValue("DisplayIcon") as string;
-                    if (!string.IsNullOrWhiteSpace(icon)) Add(found, Path.GetDirectoryName(icon.Trim('"')));
-                }
-            }
-            catch (UnauthorizedAccessException) { }
-            catch (System.Security.SecurityException) { }
-        }
-
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        Add(found, Path.Combine(local, "Programs", "EvoForge"));
-        Add(found, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "EvoForge"));
-        Add(found, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "EvoForge"));
-
-        return found;
-
-        static void Add(ICollection<string> list, string? path)
-        {
-            if (string.IsNullOrWhiteSpace(path)) return;
-            string full;
-            try { full = Path.GetFullPath(path); } catch (ArgumentException) { return; }
-            if (Directory.Exists(full) && !list.Contains(full, StringComparer.OrdinalIgnoreCase)) list.Add(full);
-        }
     }
 }

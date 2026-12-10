@@ -14,6 +14,8 @@ public sealed class GameCatalog
 public sealed class CarCatalogEntry
 {
     public string Id { get; set; } = "";
+    /// <summary>Folder id used by the game itself (content\cars\&lt;GameId&gt;); empty when unknown.</summary>
+    public string GameId { get; set; } = "";
     public string Name { get; set; } = "";
     public string Brand { get; set; } = "";
     public string Category { get; set; } = "";
@@ -30,6 +32,10 @@ public sealed class TrackCatalogEntry
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Country { get; set; } = "";
+    /// <summary>Folder id used by the game itself (content\tracks\&lt;GameFolder&gt;); empty when unknown.</summary>
+    public string GameFolder { get; set; } = "";
+    /// <summary>Preferred layout name inside the game folder when several layouts exist (e.g. Nordschleife).</summary>
+    public string LayoutHint { get; set; } = "";
     public int LayoutCount { get; set; }
     public string ThumbnailPath { get; set; } = "";
     public bool HasThumbnail => !string.IsNullOrWhiteSpace(ThumbnailPath) && File.Exists(ThumbnailPath);

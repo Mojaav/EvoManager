@@ -9,9 +9,11 @@
     <EnableSourceLink>false</EnableSourceLink>
     <RootNamespace>EvoManager</RootNamespace>
     <AssemblyName>EvoManager</AssemblyName>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
+    <ApplicationIcon>Assets\EvoManager.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Assets\app-icon.png" />
     <Content Include="Assets\game-catalog.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Tools\aceconv.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Tools\aceconv-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
