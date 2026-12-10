@@ -1,6 +1,6 @@
 # EvoManager
 
-Gestionnaire de contenus **Windows natif** pour Assetto Corsa EVO (WPF / .NET 10). Ce projet est une application de bureau, pas un site web.
+Gestionnaire de contenus **Windows natif** pour Assetto Corsa EVO (WPF / .NET 10). Ce projet est une application de bureau.
 
 ## Fonctionnalités actuelles
 
