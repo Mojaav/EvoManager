@@ -4,16 +4,16 @@ Gestionnaire de contenus **Windows natif** pour Assetto Corsa EVO (WPF / .NET 10
 
 ## Fonctionnalités actuelles
 
-- Import et catalogage local d’archives ZIP.
-- Recherche dans la bibliothèque et filtre par catégorie.
-- Détection automatique du dossier de jeu dans les bibliothèques Steam et le registre Windows, avec mémorisation du chemin choisi.
-- Sélection manuelle conservée comme solution de repli.
-- Déploiement d’une archive dans le dossier du jeu ou un dossier choisi, en conservant sa structure interne.
-- Refus des chemins d’archive sortant du dossier cible et des remplacements de fichiers existants.
-- Désinstallation suivie par manifeste ; les fichiers modifiés depuis l’installation sont conservés.
-- Catalogue et archives stockés dans `%LOCALAPPDATA%\\EvoManager`.
+- Dépôt de fichiers `.zip` ou `.kspkg` par glisser-déposer sur la fenêtre.
+- Extraction des packages `.kspkg` trouvés dans un ZIP et installation automatique dans `%USERPROFILE%\\Saved Games\\ACE\\mods`.
+- Refus des chemins ZIP dangereux et des remplacements de packages existants ; l’installation est mise en attente si le jeu est ouvert.
+- Bibliothèque locale avec recherche, catégories, import manuel, installation et désinstallation suivie par empreintes.
+- Pages « Voitures » et « Circuits » sous forme de cartes, avec recherche, filtres et sélection de session.
+- Catalogue de base embarqué de 79 voitures et 20 circuits, issu de la liste publique EVO 0.10 ; les voitures `.kspkg` installées localement sont ajoutées à la page Voitures.
+- Détection automatique du dossier Steam et mémorisation du chemin manuel en solution de repli.
+- Catalogue et archives gérés localement dans `%LOCALAPPDATA%\\EvoManager`.
 
-> La détection recherche l’installation Steam d’Assetto Corsa EVO (AppID 3058630), puis le registre Windows. Si le jeu n’est pas trouvé, sélectionnez son dossier une fois : ce chemin sera mémorisé. Vérifiez la compatibilité des fichiers importés avant déploiement ; les formats d’archives autres que ZIP ne sont pas encore pris en charge.
+> Le bouton « Lancer EVO » démarre le jeu via Steam, mais EVO s’ouvre actuellement sur son menu : le choix voiture/circuit n’est pas encore transmis à une session. Le jeu n’expose pas de paramètre de lancement confirmé pour cela. Le chargeur communautaire trouvé est construit pour EVO 0.9.1, alors que le jeu installé est en 0.10 ; je ne l’installe donc pas dans ce dossier incompatible.
 
 ## Développement
 
