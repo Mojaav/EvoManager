@@ -1,5 +1,4 @@
 using System.IO;
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using EvoManager.Models;
@@ -44,14 +43,14 @@ public sealed class ContentLibrary
     public ContentItem Import(string sourcePath, string name, string category, string version, string author)
     {
         var extension = Path.GetExtension(sourcePath);
-        if (extension.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+        if (ArchiveFormats.IsArchive(sourcePath))
         {
-            using var archive = ZipFile.OpenRead(sourcePath);
+            using var archive = ArchiveContents.Open(sourcePath);
             ValidateArchive(archive);
         }
-        else if (!extension.Equals(".kspkg", StringComparison.OrdinalIgnoreCase))
+        else if (!ArchiveFormats.IsPackage(sourcePath))
         {
-            throw new InvalidDataException("Formats acceptés : archive .zip ou package Assetto Corsa EVO .kspkg.");
+            throw new InvalidDataException("Formats acceptés : archives .zip, .rar, .7z ou package Assetto Corsa EVO .kspkg.");
         }
         else if (new FileInfo(sourcePath).Length == 0)
         {
@@ -73,10 +72,10 @@ public sealed class ContentLibrary
 
     public bool ContainsModPackages(ContentItem item)
     {
-        if (Path.GetExtension(item.ArchivePath).Equals(".kspkg", StringComparison.OrdinalIgnoreCase)) return true;
-        using var archive = ZipFile.OpenRead(item.ArchivePath);
+        if (ArchiveFormats.IsPackage(item.ArchivePath)) return true;
+        using var archive = ArchiveContents.Open(item.ArchivePath);
         ValidateArchive(archive);
-        return archive.Entries.Any(entry => !string.IsNullOrEmpty(entry.Name) && Path.GetExtension(entry.Name).Equals(".kspkg", StringComparison.OrdinalIgnoreCase));
+        return archive.Entries.Any(entry => !entry.IsDirectory && Path.GetExtension(entry.Name).Equals(".kspkg", StringComparison.OrdinalIgnoreCase));
     }
 
     public int InstallModPackages(ContentItem item, string destination)
@@ -86,60 +85,49 @@ public sealed class ContentLibrary
         Directory.CreateDirectory(root);
         EnsureNoReparsePoint(root, root);
         var rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var packageEntries = new List<(string SourceName, string Relative, long Length)>();
-        var isRawPackage = Path.GetExtension(item.ArchivePath).Equals(".kspkg", StringComparison.OrdinalIgnoreCase);
+        var packageEntries = new List<(string SourceKey, string Relative, long Length)>();
+        var isRawPackage = ArchiveFormats.IsPackage(item.ArchivePath);
 
-        if (isRawPackage)
-        {
-            packageEntries.Add(("", Path.GetFileName(item.ArchiveFileName), new FileInfo(item.ArchivePath).Length));
-        }
-        else
-        {
-            using var archive = ZipFile.OpenRead(item.ArchivePath);
-            ValidateArchive(archive);
-            foreach (var entry in archive.Entries)
-            {
-                if (string.IsNullOrEmpty(entry.Name) || !Path.GetExtension(entry.Name).Equals(".kspkg", StringComparison.OrdinalIgnoreCase)) continue;
-                ValidateArchivePath(entry.FullName);
-                packageEntries.Add((entry.FullName, Path.GetFileName(entry.Name), entry.Length));
-            }
-        }
-
-        if (packageEntries.Count == 0) throw new InvalidDataException("Aucun fichier .kspkg n’a été trouvé dans cette archive. Les mods voiture EVO doivent contenir un package KSPG.");
-        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var destinations = new List<(string SourceName, string Relative, string FullPath)>();
-        foreach (var entry in packageEntries)
-        {
-            var fullPath = Path.GetFullPath(Path.Combine(root, entry.Relative));
-            if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Nom de package non sécurisé : {entry.Relative}");
-            if (!seenPaths.Add(fullPath)) throw new InvalidDataException($"Plusieurs packages portent le même nom : {entry.Relative}");
-            if (File.Exists(fullPath)) throw new IOException($"Installation annulée : le package existe déjà ({entry.Relative}). Aucun fichier n’a été remplacé.");
-            destinations.Add((entry.SourceName, entry.Relative, fullPath));
-        }
-
-        var installed = new List<InstalledFile>();
-        var createdPaths = new List<string>();
+        ArchiveContents? archive = null;
         try
         {
             if (isRawPackage)
             {
-                var target = destinations[0];
-                using var input = File.OpenRead(item.ArchivePath);
-                using (var output = new FileStream(target.FullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    createdPaths.Add(target.FullPath);
-                    input.CopyTo(output);
-                }
-                installed.Add(new InstalledFile { RelativePath = target.Relative, Sha256 = ComputeSha256(target.FullPath) });
+                packageEntries.Add(("", Path.GetFileName(item.ArchiveFileName), new FileInfo(item.ArchivePath).Length));
             }
             else
             {
-                using var archive = ZipFile.OpenRead(item.ArchivePath);
-                foreach (var target in destinations)
+                archive = ArchiveContents.Open(item.ArchivePath);
+                ValidateArchive(archive);
+                foreach (var entry in archive.Entries)
                 {
-                    var entry = archive.GetEntry(target.SourceName) ?? throw new InvalidDataException($"Package introuvable dans l’archive : {target.SourceName}");
-                    using var input = entry.Open();
+                    if (entry.IsDirectory || !Path.GetExtension(entry.Name).Equals(".kspkg", StringComparison.OrdinalIgnoreCase)) continue;
+                    ValidateArchivePath(entry.Key);
+                    packageEntries.Add((entry.Key, Path.GetFileName(entry.Name), entry.Length));
+                }
+            }
+
+            if (packageEntries.Count == 0) throw new InvalidDataException("Aucun fichier .kspkg n’a été trouvé dans cette archive. Les mods voiture EVO doivent contenir un package KSPG.");
+            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var destinations = new List<(string SourceKey, string Relative, string FullPath)>();
+            foreach (var entry in packageEntries)
+            {
+                var fullPath = Path.GetFullPath(Path.Combine(root, entry.Relative));
+                if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Nom de package non sécurisé : {entry.Relative}");
+                if (!seenPaths.Add(fullPath)) throw new InvalidDataException($"Plusieurs packages portent le même nom : {entry.Relative}");
+                if (File.Exists(fullPath)) throw new IOException($"Installation annulée : le package existe déjà ({entry.Relative}). Aucun fichier n’a été remplacé.");
+                destinations.Add((entry.SourceKey, entry.Relative, fullPath));
+            }
+
+            var installed = new List<InstalledFile>();
+            var createdPaths = new List<string>();
+            try
+            {
+                if (isRawPackage)
+                {
+                    var target = destinations[0];
+                    using var input = File.OpenRead(item.ArchivePath);
                     using (var output = new FileStream(target.FullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     {
                         createdPaths.Add(target.FullPath);
@@ -147,79 +135,96 @@ public sealed class ContentLibrary
                     }
                     installed.Add(new InstalledFile { RelativePath = target.Relative, Sha256 = ComputeSha256(target.FullPath) });
                 }
+                else
+                {
+                    foreach (var target in destinations)
+                    {
+                        var entry = archive!.Entries.FirstOrDefault(candidate => candidate.Key == target.SourceKey)
+                            ?? throw new InvalidDataException($"Package introuvable dans l’archive : {target.SourceKey}");
+                        using var input = archive.OpenEntry(entry);
+                        using (var output = new FileStream(target.FullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        {
+                            createdPaths.Add(target.FullPath);
+                            input.CopyTo(output);
+                        }
+                        installed.Add(new InstalledFile { RelativePath = target.Relative, Sha256 = ComputeSha256(target.FullPath) });
+                    }
+                }
             }
-        }
-        catch
-        {
-            foreach (var path in createdPaths)
-                if (File.Exists(path)) File.Delete(path);
-            throw;
-        }
+            catch
+            {
+                foreach (var path in createdPaths)
+                    if (File.Exists(path)) File.Delete(path);
+                throw;
+            }
 
-        item.InstalledRoot = root;
-        item.InstalledFiles = installed;
-        return installed.Count;
+            item.InstalledRoot = root;
+            item.InstalledFiles = installed;
+            return installed.Count;
+        }
+        finally
+        {
+            archive?.Dispose();
+        }
     }
 
     public int Install(ContentItem item, string destination)
     {
-        if (Path.GetExtension(item.ArchivePath).Equals(".kspkg", StringComparison.OrdinalIgnoreCase))
+        if (ArchiveFormats.IsPackage(item.ArchivePath))
             throw new InvalidOperationException("Les packages EVO s’installent dans Saved Games\\ACE\\mods, via InstallModPackages.");
         if (!File.Exists(item.ArchivePath)) throw new FileNotFoundException("L’archive de ce contenu est introuvable.", item.ArchivePath);
         var root = Path.GetFullPath(destination);
         Directory.CreateDirectory(root);
         var rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var entriesToInstall = new List<(string EntryName, string Relative, string FullPath)>();
+        var entriesToInstall = new List<(ArchiveEntryInfo Entry, string Relative, string FullPath)>();
 
-        using (var archive = ZipFile.OpenRead(item.ArchivePath))
+        using (var archive = ArchiveContents.Open(item.ArchivePath))
         {
             ValidateArchive(archive);
             var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in archive.Entries)
             {
-                if (string.IsNullOrEmpty(entry.Name)) continue;
-                var relative = ValidateArchivePath(entry.FullName);
+                if (entry.IsDirectory) continue;
+                var relative = ValidateArchivePath(entry.Key);
                 var fullPath = Path.GetFullPath(Path.Combine(root, relative));
                 if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"Chemin d’archive refusé : {entry.FullName}");
+                    throw new InvalidDataException($"Chemin d’archive refusé : {entry.Key}");
                 if (!seenPaths.Add(fullPath)) throw new InvalidDataException($"L’archive contient plusieurs fois le même chemin : {relative}");
                 if (File.Exists(fullPath)) throw new IOException($"Installation annulée : le fichier existe déjà ({relative}). Aucun fichier n’a été remplacé.");
                 EnsureNoReparsePoint(root, Path.GetDirectoryName(fullPath)!);
-                entriesToInstall.Add((entry.FullName, relative, fullPath));
+                entriesToInstall.Add((entry, relative, fullPath));
             }
-        }
 
-        if (entriesToInstall.Count == 0) throw new InvalidDataException("Aucun fichier installable n’a été trouvé dans cette archive.");
-        var installed = new List<InstalledFile>();
-        var createdPaths = new List<string>();
-        try
-        {
-            using var archive = ZipFile.OpenRead(item.ArchivePath);
-            foreach (var (entryName, relative, fullPath) in entriesToInstall)
+            if (entriesToInstall.Count == 0) throw new InvalidDataException("Aucun fichier installable n’a été trouvé dans cette archive.");
+            var installed = new List<InstalledFile>();
+            var createdPaths = new List<string>();
+            try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-                EnsureNoReparsePoint(root, Path.GetDirectoryName(fullPath)!);
-                var entry = archive.GetEntry(entryName) ?? throw new InvalidDataException($"Entrée d’archive introuvable : {entryName}");
-                using var input = entry.Open();
-                using (var output = new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                foreach (var (entry, relative, fullPath) in entriesToInstall)
                 {
-                    createdPaths.Add(fullPath);
-                    input.CopyTo(output);
-                    output.Flush();
+                    Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+                    EnsureNoReparsePoint(root, Path.GetDirectoryName(fullPath)!);
+                    using var input = archive.OpenEntry(entry);
+                    using (var output = new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        createdPaths.Add(fullPath);
+                        input.CopyTo(output);
+                        output.Flush();
+                    }
+                    installed.Add(new InstalledFile { RelativePath = relative, Sha256 = ComputeSha256(fullPath) });
                 }
-                installed.Add(new InstalledFile { RelativePath = relative, Sha256 = ComputeSha256(fullPath) });
             }
-        }
-        catch
-        {
-            foreach (var path in createdPaths)
-                if (File.Exists(path)) File.Delete(path);
-            throw;
-        }
+            catch
+            {
+                foreach (var path in createdPaths)
+                    if (File.Exists(path)) File.Delete(path);
+                throw;
+            }
 
-        item.InstalledRoot = root;
-        item.InstalledFiles = installed;
-        return installed.Count;
+            item.InstalledRoot = root;
+            item.InstalledFiles = installed;
+            return installed.Count;
+        }
     }
 
     public (int Removed, int Changed) Uninstall(ContentItem item)
@@ -266,7 +271,7 @@ public sealed class ContentLibrary
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
-    private static void ValidateArchive(ZipArchive archive)
+    private static void ValidateArchive(ArchiveContents archive)
     {
         const int maximumEntries = 10_000;
         const long maximumExpandedSize = 1L * 1024 * 1024 * 1024;
@@ -276,9 +281,7 @@ public sealed class ContentLibrary
         long expandedSize = 0;
         foreach (var entry in archive.Entries)
         {
-            ValidateArchivePath(entry.FullName);
-            var unixFileType = (entry.ExternalAttributes >> 16) & 0xF000;
-            if (unixFileType == 0xA000) throw new InvalidDataException($"Les liens symboliques ne sont pas acceptés : {entry.FullName}");
+            ValidateArchivePath(entry.Key);
             if (entry.Length > maximumExpandedSize - expandedSize)
                 throw new InvalidDataException("La taille décompressée de l’archive dépasse la limite de 1 Gio.");
             expandedSize += entry.Length;

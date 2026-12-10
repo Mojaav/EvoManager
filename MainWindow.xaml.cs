@@ -92,15 +92,32 @@ public partial class MainWindow : Window
         foreach (var oldMod in _cars.Where(car => car.Category == "Mod").ToList()) _cars.Remove(oldMod);
         var modsDirectory = GamePathDetector.GetModsDirectory();
         if (!Directory.Exists(modsDirectory)) return;
+
+        // EvoForge already lists installed mod cars with their real names. The package
+        // file name is the EvoForge car id, so only add a fallback entry when that id
+        // is not in the catalogue yet.
+        var knownIds = new HashSet<string>(_cars.Select(car => NormalizeCarId(car.Id)), StringComparer.OrdinalIgnoreCase);
+        var knownNames = new HashSet<string>(_cars.Select(car => NormalizeCarName(car.Name)), StringComparer.OrdinalIgnoreCase);
         foreach (var file in Directory.EnumerateFiles(modsDirectory, "*.kspkg", SearchOption.TopDirectoryOnly).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
         {
             var name = Path.GetFileNameWithoutExtension(file);
-            if (string.IsNullOrWhiteSpace(name) || _cars.Any(car => car.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
-            var id = "mod-" + string.Join("-", new string(name.ToLowerInvariant().Select(character => char.IsLetterOrDigit(character) ? character : '-').ToArray()).Split('-', StringSplitOptions.RemoveEmptyEntries));
-            _cars.Add(new CarCatalogEntry { Id = id, Name = name, Brand = "Mod", Category = "Mod" });
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            if (knownIds.Contains(NormalizeCarId(name)) || knownNames.Contains(NormalizeCarName(name))) continue;
+            _cars.Add(new CarCatalogEntry { Id = name, Name = name, Brand = "Mod", Category = "Mod" });
+            knownIds.Add(NormalizeCarId(name));
         }
         _carsView?.Refresh();
     }
+
+    private static string NormalizeCarId(string value)
+    {
+        var sanitized = new string(value.ToLowerInvariant().Select(character => char.IsLetterOrDigit(character) ? character : '_').ToArray());
+        return string.Join('_', sanitized.Split('_', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    private static string NormalizeCarName(string value) =>
+        string.Join(' ', new string(value.ToLowerInvariant().Select(character => char.IsLetterOrDigit(character) ? character : ' ').ToArray())
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
     private void LibraryNavButton_Click(object sender, RoutedEventArgs e) => ShowPage("library");
     private void CarsNavButton_Click(object sender, RoutedEventArgs e) => ShowPage("cars");
@@ -346,17 +363,16 @@ public partial class MainWindow : Window
         var gameIsRunning = IsGameRunning();
         foreach (var file in files)
         {
-            var extension = Path.GetExtension(file);
-            if (!extension.Equals(".zip", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".kspkg", StringComparison.OrdinalIgnoreCase))
+            if (!ArchiveFormats.IsSupported(file))
             {
-                errors.Add($"{Path.GetFileName(file)} : format non pris en charge.");
+                errors.Add($"{Path.GetFileName(file)} : format non pris en charge (ZIP, RAR, 7z ou .kspkg).");
                 continue;
             }
 
             ContentItem? item = null;
             try
             {
-                item = _library.Import(file, Path.GetFileNameWithoutExtension(file), extension.Equals(".kspkg", StringComparison.OrdinalIgnoreCase) ? "Voiture" : "Mod", "1.0", "Inconnu");
+                item = _library.Import(file, Path.GetFileNameWithoutExtension(file), ArchiveFormats.IsPackage(file) ? "Voiture" : "Mod", "1.0", "Inconnu");
                 _items.Add(item);
                 if (gameIsRunning)
                 {
@@ -440,7 +456,7 @@ public partial class MainWindow : Window
         var dialog = new OpenFileDialog
         {
             Title = "Importer un contenu Assetto Corsa EVO",
-            Filter = "Mods Assetto Corsa EVO (*.zip;*.kspkg)|*.zip;*.kspkg|Archives ZIP (*.zip)|*.zip|Packages KSPG (*.kspkg)|*.kspkg",
+            Filter = ArchiveFormats.DialogFilter,
             Multiselect = true
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -450,7 +466,7 @@ public partial class MainWindow : Window
         {
             try
             {
-                var category = Path.GetExtension(file).Equals(".kspkg", StringComparison.OrdinalIgnoreCase) ? "Voiture" : "Mod";
+                var category = ArchiveFormats.IsPackage(file) ? "Voiture" : "Mod";
                 var item = _library.Import(file, Path.GetFileNameWithoutExtension(file), category, "1.0", "Inconnu");
                 _items.Add(item);
                 imported++;

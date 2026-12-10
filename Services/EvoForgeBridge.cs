@@ -303,10 +303,15 @@ public sealed class EvoForgeBridge
         if (!library.TryGetProperty(collection, out var entries) || entries.ValueKind != JsonValueKind.Array) return null;
         var wantedName = NameKey(name);
         var wantedId = IdKey(id ?? "");
+        var wantedModId = ModIdKey(id ?? "");
         JsonElement? nameMatch = null;
         foreach (var entry in entries.EnumerateArray())
         {
-            if (TryGetString(entry, "id", out var entryId) && IdKey(entryId) == wantedId) return entry;
+            if (TryGetString(entry, "id", out var entryId))
+            {
+                var entryKey = IdKey(entryId);
+                if (entryKey == wantedId || ModIdKey(entryId) == wantedModId) return entry;
+            }
             if (!TryGetString(entry, "name", out var entryName)) continue;
             if (NameKey(entryName) == wantedName) return entry;
             if (nameMatch is null && (NameKey(entryName).Contains(wantedName, StringComparison.Ordinal) || wantedName.Contains(NameKey(entryName), StringComparison.Ordinal)))
@@ -474,6 +479,15 @@ public sealed class EvoForgeBridge
     private static bool IsSafeId(string value) => value.Length is > 0 and <= 160 && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-');
 
     private static string IdKey(string value) => value.Replace('-', '_').ToLowerInvariant();
+
+    /// <summary>Older EvoManager builds prefixed mod ids with "mod-"; EvoForge uses the package stem.</summary>
+    private static string ModIdKey(string value)
+    {
+        var key = IdKey(value);
+        if (key.StartsWith("mod_", StringComparison.Ordinal)) key = key[4..];
+        if (key.EndsWith("_kspkg", StringComparison.Ordinal)) key = key[..^6];
+        return key;
+    }
 
     private static string NameKey(string value)
     {
