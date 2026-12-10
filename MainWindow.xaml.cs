@@ -15,6 +15,7 @@ namespace EvoManager;
 public partial class MainWindow : Window
 {
     private readonly ContentLibrary _library = new();
+    private readonly TargetPathStore _targetPathStore = new();
     private readonly ObservableCollection<ContentItem> _items = [];
     private readonly ICollectionView _itemsView;
     private ContentItem? SelectedItem => ContentGrid.SelectedItem as ContentItem;
@@ -43,6 +44,63 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(query) && !string.Join(" ", item.Name, item.Category, item.Version, item.Author).Contains(query, StringComparison.CurrentCultureIgnoreCase)) return false;
         var category = (CategoryFilter?.SelectedItem as ComboBoxItem)?.Content?.ToString();
         return string.IsNullOrWhiteSpace(category) || category == "Toutes catégories" || item.Category == category;
+    }
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var savedPath = _targetPathStore.Load();
+            if (!string.IsNullOrWhiteSpace(savedPath))
+            {
+                ApplyTargetPath(savedPath, "Dossier mémorisé sur cet ordinateur");
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            TargetPathStatusText.Text = $"Lecture du chemin mémorisé impossible : {ex.Message}";
+        }
+
+        await DetectTargetPathAsync(showNotFoundMessage: false);
+    }
+
+    private async void DetectButton_Click(object sender, RoutedEventArgs e) => await DetectTargetPathAsync(showNotFoundMessage: true);
+
+    private async Task DetectTargetPathAsync(bool showNotFoundMessage)
+    {
+        DetectButton.IsEnabled = false;
+        TargetPathStatusText.Text = "Recherche dans Steam et le registre Windows…";
+        try
+        {
+            var detectedPath = await Task.Run(GamePathDetector.Detect);
+            if (string.IsNullOrWhiteSpace(detectedPath))
+            {
+                TargetPathStatusText.Text = "Jeu non détecté — choisissez son dossier manuellement.";
+                if (showNotFoundMessage)
+                    MessageBox.Show(this, "Assetto Corsa EVO n’a pas été trouvé dans les bibliothèques Steam ni dans le registre Windows. Vous pouvez choisir son dossier avec « Parcourir ».", "Jeu introuvable", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            ApplyTargetPath(detectedPath, "Assetto Corsa EVO détecté automatiquement");
+        }
+        catch (Exception ex)
+        {
+            TargetPathStatusText.Text = "Détection impossible — sélectionnez le dossier manuellement.";
+            if (showNotFoundMessage) ShowError("Détection du dossier du jeu", ex);
+        }
+        finally
+        {
+            DetectButton.IsEnabled = true;
+        }
+    }
+
+    private void ApplyTargetPath(string path, string status)
+    {
+        DestinationTextBox.Text = path;
+        DestinationTextBox.Foreground = (System.Windows.Media.Brush)FindResource("TextBrush");
+        TargetPathStatusText.Text = status;
+        _targetPathStore.Save(path);
     }
 
     private void ImportButton_Click(object sender, RoutedEventArgs e)
@@ -80,13 +138,16 @@ public partial class MainWindow : Window
         {
             Description = "Sélectionnez le dossier du jeu ou un dossier cible d’installation",
             UseDescriptionForTitle = true,
-            ShowNewFolderButton = true
+            ShowNewFolderButton = false,
+            InitialDirectory = Directory.Exists(DestinationTextBox.Text) ? DestinationTextBox.Text : Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
         };
         if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
         {
-            DestinationTextBox.Text = dialog.SelectedPath;
-            DestinationTextBox.Foreground = (System.Windows.Media.Brush)FindResource("TextBrush");
-            UpdateSelection();
+            try
+            {
+                ApplyTargetPath(dialog.SelectedPath, "Dossier choisi manuellement et mémorisé");
+            }
+            catch (Exception ex) { ShowError("Enregistrement du dossier", ex); }
         }
     }
 
@@ -111,7 +172,7 @@ public partial class MainWindow : Window
         }
 
         var destination = DestinationTextBox.Text;
-        if (string.IsNullOrWhiteSpace(destination) || destination == "Aucun dossier sélectionné")
+        if (string.IsNullOrWhiteSpace(destination))
         {
             MessageBox.Show(this, "Choisissez d’abord un dossier cible.", "Dossier requis", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;

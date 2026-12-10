@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="EvoManager" Height="820" Width="1320" MinHeight="700" MinWidth="1080"
         Background="{StaticResource CanvasBrush}" Foreground="{StaticResource TextBrush}"
-        FontFamily="Segoe UI" WindowStartupLocation="CenterScreen">
+        FontFamily="Segoe UI" WindowStartupLocation="CenterScreen" Loaded="MainWindow_Loaded">
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="230" />
@@ -65,13 +65,15 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                        <TextBlock Text="DOSSIER CIBLE" FontSize="9" FontWeight="Bold" Foreground="{StaticResource MutedBrush}" />
-                        <TextBlock Text="Choisissez où déployer les fichiers" FontSize="11" Foreground="{StaticResource TextBrush}" Margin="0,4,0,0" />
+                        <TextBlock Text="DOSSIER DU JEU" FontSize="9" FontWeight="Bold" Foreground="{StaticResource MutedBrush}" />
+                        <TextBlock x:Name="TargetPathStatusText" Text="Recherche automatique au démarrage…" FontSize="11" Foreground="{StaticResource TextBrush}" Margin="0,4,0,0" />
                     </StackPanel>
-                    <TextBox x:Name="DestinationTextBox" Grid.Column="1" VerticalAlignment="Center" IsReadOnly="True" Text="Aucun dossier sélectionné" Foreground="{StaticResource MutedBrush}" />
-                    <Button Grid.Column="2" Content="Parcourir…" Margin="10,0,0,0" Click="BrowseButton_Click" />
+                    <TextBox x:Name="DestinationTextBox" Grid.Column="1" VerticalAlignment="Center" IsReadOnly="True" ToolTip="Chemin détecté ou choisi manuellement" />
+                    <Button x:Name="DetectButton" Grid.Column="2" Content="Détecter" Margin="10,0,0,0" Click="DetectButton_Click" />
+                    <Button Grid.Column="3" Content="Parcourir…" Margin="8,0,0,0" Click="BrowseButton_Click" />
                 </Grid>
             </Border>
 
